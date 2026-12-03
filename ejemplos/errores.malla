@@ -1,0 +1,20 @@
+# Este programa tiene errores a propósito.
+# Cada uno lo detecta una fase distinta del compilador.
+carrera "Ciencias de la Computación"
+tope 12 creditos
+
+area "Núcleo" {
+  materia PROG  "Programación" 3 creditos
+  materia POO   "Programación Orientada a Objetos" 3 creditos requiere PORG
+  materia EDA   "Estructuras de Datos" 3 requiere POO
+  materia ALG   "Algoritmos" 3 creditos requiere EDA, POO
+  materia PROG  "Programación II" 3 creditos
+}
+
+area "Teoría" {
+  materia LOG   "Lógica" 4 creditos requiere TEO
+  materia AUT   "Autómatas" 4 creditos requiere LOG
+  materia TEO   "Teoría de la Computación" 4 creditos requiere AUT
+  materia TESIS "Tesis" 14 creditos requiere ALG
+  materia ETICA "Ética Profesional" 2 creditos;
+}

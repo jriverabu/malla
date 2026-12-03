@@ -1,0 +1,50 @@
+# Malla de ejemplo (ilustrativa, no es un pénsum oficial)
+carrera "Ingeniería de Sistemas"
+tope 16 creditos
+
+area "Formación básica" {
+  materia INTRO "Introducción a la Ingeniería" 2 creditos
+  materia ECON  "Economía General" 3 creditos
+  materia FIS1  "Física Mecánica" 4 creditos requiere CALC1
+  materia FIS2  "Electricidad y Magnetismo" 4 creditos requiere FIS1, CALC2
+  materia GEST  "Gerencia de Proyectos" 3 creditos requiere IS1, ECON
+  materia TDG   "Trabajo de Grado" 6 creditos requiere ARQS, COMP, DIST
+}
+
+area "Matemáticas" {
+  materia CALC1 "Cálculo Diferencial" 4 creditos
+  materia CALC2 "Cálculo Integral" 4 creditos requiere CALC1
+  materia CALC3 "Cálculo Vectorial" 4 creditos requiere CALC2
+  materia ALIN  "Álgebra Lineal" 4 creditos
+  materia DISC1 "Matemáticas Discretas I" 4 creditos
+  materia DISC2 "Matemáticas Discretas II" 4 creditos requiere DISC1
+  materia PROB  "Probabilidad y Estadística" 3 creditos requiere CALC2
+  materia NUM   "Métodos Numéricos" 3 creditos requiere CALC2, ALIN, PROG
+}
+
+area "Computación" {
+  materia PROG  "Programación de Computadores" 3 creditos
+  materia POO   "Programación Orientada a Objetos" 3 creditos requiere PROG
+  materia EDA   "Estructuras de Datos" 3 creditos requiere POO, DISC1
+  materia ALG   "Algoritmos" 3 creditos requiere EDA, DISC2
+  materia LENG  "Lenguajes de Programación" 3 creditos requiere EDA
+  materia TEO   "Teoría de la Computación" 3 creditos requiere DISC2
+  materia COMP  "Compiladores" 3 creditos requiere TEO, LENG
+  materia IA    "Inteligencia Artificial" 3 creditos requiere ALG, PROB
+  materia ML    "Aprendizaje de Máquina" 3 creditos requiere IA, ALIN
+}
+
+area "Sistemas y redes" {
+  materia ARQ   "Arquitectura de Computadores" 3 creditos requiere PROG
+  materia SO    "Sistemas Operativos" 3 creditos requiere ARQ, EDA
+  materia REDES "Redes de Computadores" 3 creditos requiere SO
+  materia DIST  "Sistemas Distribuidos" 3 creditos requiere REDES
+  materia BD    "Bases de Datos" 3 creditos requiere EDA
+  materia BD2   "Bases de Datos Avanzadas" 3 creditos requiere BD
+}
+
+area "Ingeniería de software" {
+  materia IS1   "Ingeniería de Software I" 3 creditos requiere POO, BD
+  materia IS2   "Ingeniería de Software II" 3 creditos requiere IS1
+  materia ARQS  "Arquitectura de Software" 3 creditos requiere IS2
+}

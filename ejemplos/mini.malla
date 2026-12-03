@@ -1,0 +1,9 @@
+carrera "Técnico en Desarrollo Web"
+tope 9 creditos
+
+materia HTML "HTML y CSS" 3 creditos
+materia JS   "JavaScript" 4 creditos requiere HTML
+materia BD   "Bases de Datos" 3 creditos
+materia BACK "Backend" 4 creditos requiere JS, BD
+materia UX   "Diseño de Interfaces" 2 creditos requiere HTML
+materia PROY "Proyecto Final" 5 creditos requiere BACK, UX, JS
