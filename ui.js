@@ -61,6 +61,7 @@
       const mk = (modo) => ({ semestres: Malla.plan(s, s.tope, modo), graph: s.graph, pseudo: s.pseudo });
       st.vistas = { ingenuo: mk('ingenuo'), optimizado: mk('optimizado') };
       R.planes.forEach((p, i) => { st.vistas['plan' + i] = p; });
+      if (st.modo === 'optativas') calcularOptativas();
       st.cota = Malla.lowerBound(s, s.tope);
       if (!st.vistas[st.modo]) st.modo = 'optimizado';
       if (st.pin && !vista().graph.has(st.pin)) st.pin = null;
@@ -71,6 +72,11 @@
     el.textContent = R.ok ? `Compiló: ${pl(s.sym.size, 'materia', 'materias')}` + (w ? `, ${pl(w, 'aviso', 'avisos')}` : '') + (malos ? `, ${pl(malos, 'plan no válido', 'planes no válidos')}` : '')
       : (R.errores ? pl(R.errores, 'error', 'errores') : 'Programa vacío');
     render(animate);
+  }
+  // Búsqueda de la mejor selección de optativas: se calcula solo cuando se pide (puede tardar hasta un segundo).
+  function calcularOptativas() {
+    const s = st.R.sem, o = Malla.optimizarOptativas(s, s.tope);
+    if (o) st.vistas.optativas = { semestres: o.semestres, graph: o.vista.graph, pseudo: s.pseudo, optim: o };
   }
   let deb = 0;
   code.addEventListener('input', () => { clearTimeout(deb); paintEditor(compilar(code.value)); deb = setTimeout(() => run(true), 200); });
@@ -314,7 +320,7 @@
       return `<tr><td><code>${esc(m.id)}</code></td><td><code>${esc(m.codigo || '—')}</code></td><td>${esc(m.nombre)}</td><td class="num">${m.creditos}</td><td><i class="sw" style="background:${colorDe(m)}"></i>${esc(m.agrupacion || m.componente || '—')}</td><td>${m.obligatoria ? 'Obligatoria' : 'Optativa'}</td><td class="wrap"><code>${esc(Malla.textoRequisitos(m.node)) || '—'}</code></td><td>${g ? 'sí' : '—'}</td><td class="num">${g && g.nivel ? g.nivel : '—'}</td><td class="num">${g && g.holgura != null ? g.holgura : '—'}</td><td class="num">${m.line}</td></tr>`;
     }).join('');
     view.innerHTML = `<h2>Análisis semántico</h2><p class="lead">Cuatro pasadas sobre el árbol: tabla de símbolos y contabilidad de créditos, resolución de nombres, selección de optativas y grafo de prerrequisitos. Cada plan escrito a mano pasa además por el verificador.</p>
-      <div class="checks">${chk('Códigos únicos', 'Ninguna materia se declara dos veces', has('E001'))}${chk('Referencias resueltas', 'Todo prerrequisito está declarado', has('E002', 'E003', 'E009'))}${chk('Créditos cuadran', s.totalDeclarado ? `Componentes y agrupaciones suman ${s.totalDeclarado}` : 'Cada bloque suma lo que exige', has('E007', 'E008'))}${chk('Grafo sin ciclos', 'Toda materia se puede llegar a cursar', has('E004', 'E010'))}${chk('Créditos válidos', 'Cada materia cabe en un semestre', has('E005', 'E006'))}${chk('Sin redundancias', 'Ningún prerrequisito está implícito en otro', has('W001', 'W002', 'W003'), true)}${planes}</div>
+      <div class="checks">${chk('Códigos únicos', 'Ninguna materia se declara dos veces', has('E001'))}${chk('Referencias resueltas', 'Todo prerrequisito está declarado', has('E002', 'E003', 'E009'))}${chk('Créditos cuadran', s.totalDeclarado ? `Componentes y agrupaciones suman ${s.totalDeclarado}` : 'Cada bloque suma lo que exige', has('E007', 'E008'))}${chk('Grafo sin ciclos', 'Toda materia se puede llegar a cursar', has('E004', 'E010', 'E011', 'E012', 'E013'))}${chk('Créditos válidos', 'Cada materia cabe en un semestre', has('E005', 'E006'))}${chk('Sin redundancias', 'Ningún prerrequisito está implícito en otro', has('W001', 'W002', 'W003'), true)}${planes}</div>
       <div class="tbl-wrap"><table><thead><tr><th>Id</th><th>Código</th><th>Materia</th><th class="num">Cr</th><th>Agrupación</th><th>Tipo</th><th>Requiere</th><th title="Hace parte de la selección por defecto">En el plan</th><th class="num" title="Semestre más temprano posible">Nivel</th><th class="num" title="Semestres que se puede atrasar sin atrasar el grado">Holgura</th><th class="num">Línea</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
@@ -347,9 +353,18 @@
       frase += p.valido ? (k === nOpt ? ` «${esc(p.nombre)}» cumple todas las reglas y también usa ${k}.` : k > nOpt ? ` «${esc(p.nombre)}» cumple las reglas, pero el optimizado ahorra ${pl(k - nOpt, 'semestre', 'semestres')}.` : ` «${esc(p.nombre)}» cumple las reglas con ${k} semestres.`)
         : ` «${esc(p.nombre)}» no cumple las reglas con este tope.`;
     }
+    const O = V.optativas;
+    if (O) {
+      const o = O.optim, n = O.semestres.length, cr = o.inicial[1] - o.puntaje[1];
+      const que = o.cambios.map((c) => `${c.sale.join(', ') || '—'} → ${c.entra.join(', ') || '—'}`).join('; ');
+      frase += !o.cambios.length ? ' La selección de optativas por defecto ya es la mejor que encuentra la búsqueda.'
+        : ` Con otras optativas (${esc(que)})${n < nOpt ? ` baja a ${pl(n, 'semestre', 'semestres')}` : ' usa los mismos semestres'}${cr > 0 ? ` y ${pl(cr, 'crédito', 'créditos')} menos` : ''}${n === o.cota ? ', y alcanza la cota de esa selección: óptimo demostrado' : ''}.`;
+    }
+    const subOpt = O ? (O.optim.cambios.length ? `${O.optim.evaluadas} selecciones evaluadas, ${O.optim.podadas} podadas por la cota` : 'la selección por defecto ya es la mejor') : 'clic para buscar la mejor selección';
     $('#cmp').innerHTML = fila('ingenuo', 'Ingenuo', 'orden de declaración', nIng) + fila('optimizado', 'Optimizado', 'prioriza la ruta crítica', nOpt)
+      + (s.grupos.length ? fila('optativas', 'Optativas optimizadas', subOpt, O ? O.semestres.length : '?') : '')
       + R.planes.map((p, i) => fila('plan' + i, esc(p.nombre), p.valido ? '<span class="good">escrito a mano, verificado</span>' : `<span class="bad">${pl(p.diags.filter((d) => d.sev === 'error').length, 'error', 'errores')} de verificación</span>`, p.semestres.length)).join('')
-      + `<div class="cmp-row bound"><span class="name">Cota inferior<small>ningún plan baja de aquí</small></span>${cells(st.cota)}<span class="n">${st.cota}</span></div>
+      + `<div class="cmp-row bound"><span class="name">Cota inferior<small>${s.grupos.length ? 'con las optativas por defecto' : 'ningún plan baja de aquí'}</small></span>${cells(st.cota)}<span class="n">${st.cota}</span></div>
        <div class="verdict ${gap ? 'near' : 'ok'}">${frase}</div>`;
     $('#legend').innerHTML = s.colores.map((a, i) => `<span><i style="background:var(--a${i % 6})"></i>${esc(a)}</span>`).join('') + '<span>◆ sin holgura</span><span><span class="opt" style="margin:0">opt</span> optativa elegida</span>';
     drawBoard(v, animate);
@@ -357,6 +372,11 @@
   }
   view.addEventListener('click', (e) => {
     const m = e.target.closest('[data-modo]');
+    if (m && m.dataset.modo === 'optativas' && !st.vistas.optativas) {
+      m.querySelector('.n').textContent = '…'; m.querySelector('small').textContent = 'buscando…';
+      setTimeout(() => { calcularOptativas(); st.modo = 'optativas'; vPlan(true); }, 30); // deja pintar el aviso antes del cálculo
+      return;
+    }
     if (m) { st.modo = m.dataset.modo; if (st.pin && !vista().graph.has(st.pin)) st.pin = null; vPlan(true); return; }
     const c = e.target.closest('.card');
     if (c) { st.pin = st.pin === c.dataset.id ? null : c.dataset.id; highlight(st.pin); paintDetail(st.pin); return; }
@@ -416,6 +436,7 @@
     const pos = anchors();
     let d = '';
     for (const id of pos.keys()) for (const r of G(id).req) if (pos.has(r)) d += `<path d="${pathFor(pos.get(r), pos.get(id))}"/>`;
+    for (const id of pos.keys()) for (const r of G(id).co || []) if (pos.has(r) && pos.get(r).r < pos.get(id).l) d += `<path class="co" d="${pathFor(pos.get(r), pos.get(id))}"/>`; // correquisito en un semestre anterior
     for (const svg of board.querySelectorAll('svg')) { svg.setAttribute('width', board.scrollWidth); svg.setAttribute('height', board.scrollHeight); }
     $('#edges').innerHTML = d;
   }

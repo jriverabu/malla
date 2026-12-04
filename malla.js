@@ -4,7 +4,7 @@
   'use strict';
 
   const KEYWORDS = new Set(['carrera', 'tope', 'minimo', 'exige', 'creditos', 'componente', 'agrupacion', 'area', 'elige', 'incluye',
-    'materia', 'codigo', 'requiere', 'o', 'y', 'de', 'libre', 'externa', 'plan', 'semestre']);
+    'materia', 'codigo', 'requiere', 'o', 'y', 'de', 'libre', 'externa', 'plan', 'semestre', 'correquisito', 'oferta', 'par', 'impar']);
   const sinTildes = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
   const clave = (s) => sinTildes(String(s)).toLowerCase().trim();
 
@@ -68,7 +68,8 @@ componente  → 'componente' CADENA exige? '{' (agrupacion | elige | materia | l
 agrupacion  → ('agrupacion' | 'area') CADENA exige? '{' (elige | materia)* '}'
 elige       → 'elige' NUMERO 'creditos' CADENA? '{' (materia | incluye)* '}'
 incluye     → 'incluye' ID (',' ID)*
-materia     → 'materia' ID CADENA NUMERO 'creditos' ('codigo' CADENA)? ('requiere' requisitos)?
+materia     → 'materia' ID CADENA NUMERO 'creditos' ('codigo' CADENA)? ('requiere' requisitos)? ('correquisito' ID (',' ID)*)? ('oferta' paridad)?
+paridad     → 'par' | 'impar'
 requisitos  → clausula ((',' | 'y') clausula)*
 clausula    → alternativa ('o' alternativa)*
 alternativa → ID | NUMERO 'creditos' ('de' CADENA)?
@@ -144,7 +145,18 @@ item        → ID | 'libre' NUMERO`;
       if (isKw(peek(), 'codigo')) { p++; codigo = expect('CADENA', 'el código oficial entre comillas').value; }
       let requiere = [];
       if (isKw(peek(), 'requiere')) { p++; requiere = requisitos(); }
-      return { type: 'Materia', id: id.value, nombre: nombre.value, creditos: cr.value, codigo, requiere, line: kw.line, col: id.col, start: id.start, end: id.end, crTok: pos(cr) };
+      const correquisitos = []; // se cursan antes o en el mismo semestre
+      if (isKw(peek(), 'correquisito')) {
+        p++;
+        do { const r = expect('ID', 'el código de un correquisito', 'Ejemplo: correquisito FIS1, LAB1'); correquisitos.push({ type: 'Ref', id: r.value, ...pos(r) }); } while (peek().type === 'COMA' && ++p);
+      }
+      let oferta = null; // la materia solo se dicta en semestres pares o impares
+      if (isKw(peek(), 'oferta')) {
+        p++; const t = peek();
+        if (!isKw(t, 'par') && !isKw(t, 'impar')) fail(`Se esperaba 'par' o 'impar' y se encontró ${show(t)}`, 'Ejemplo: oferta impar (solo se dicta en semestres impares)');
+        p++; oferta = { valor: t.value, ...pos(t) };
+      }
+      return { type: 'Materia', id: id.value, nombre: nombre.value, creditos: cr.value, codigo, requiere, correquisitos, oferta, line: kw.line, col: id.col, start: id.start, end: id.end, crTok: pos(cr) };
     }
     function bloque(ctx, permitidas, node) {
       expect('LLAVE_IZQ', "'{'", `${ctx} agrupa su contenido entre llaves.`);
@@ -214,14 +226,18 @@ item        → ID | 'libre' NUMERO`;
     return d[a.length][b.length];
   }
   const textoClausula = (c) => c.alts.map((a) => (a.type === 'Creditos' ? `${a.n} créditos${a.de ? ' de ' + a.de : ''}` : a.id)).join(' o ');
-  const textoRequisitos = (m) => m.requiere.map(textoClausula).join(', ');
+  const textoRequisitos = (m) => [m.requiere.map(textoClausula).join(', '), m.correquisitos && m.correquisitos.length ? 'correquisito ' + m.correquisitos.map((r) => r.id).join(', ') : '',
+    m.oferta ? 'oferta ' + m.oferta.valor : ''].filter(Boolean).join(' · ');
+  const ofertaOk = (s, k) => !s.node || !s.node.oferta || (s.node.oferta.valor === 'par') === (k % 2 === 0); // ¿se dicta en el semestre k?
 
   // Grafo de prerrequisitos de una selección concreta de materias (resuelve las alternativas 'o').
+  // Aristas fuertes (req): la materia se cursa en un semestre posterior. Aristas débiles (co): correquisitos,
+  // que se cursan antes o en el mismo semestre.
   function buildGraph(base, ids, tope) {
-    const { sym, externas } = base, sel = new Set(ids), g = new Map(), imposibles = [];
+    const { sym, externas } = base, sel = new Set(ids), g = new Map(), imposibles = [], coFaltantes = [];
     for (const id of ids) {
-      const node = { req: [], cred: [], desbloquea: [], unica: new Map() };
-      for (const c of sym.get(id).node.requiere) {
+      const node = { req: [], cred: [], co: [], desbloquea: [], unica: new Map() }, m = sym.get(id).node;
+      for (const c of m.requiere) {
         if (c.alts.some((a) => a.type === 'Ref' && externas.has(a.id))) continue; // se cumple fuera del plan
         const pick = c.alts.find((a) => a.type === 'Ref' && sel.has(a.id) && a.id !== id);
         const cr = c.alts.find((a) => a.type === 'Creditos');
@@ -229,10 +245,14 @@ item        → ID | 'libre' NUMERO`;
         else if (cr) node.cred.push(cr);
         else if (c.alts.every((a) => a.type === 'Ref' && sym.has(a.id) && a.id !== id)) imposibles.push({ id, clausula: c });
       }
+      for (const r of m.correquisitos || []) {
+        if (externas.has(r.id) || r.id === id || !sym.has(r.id)) continue;
+        if (sel.has(r.id)) { if (!node.co.includes(r.id)) node.co.push(r.id); } else coFaltantes.push({ id, ref: r });
+      }
       g.set(id, node);
     }
     for (const id of ids) for (const r of g.get(id).req) g.get(r).desbloquea.push(id);
-    // ciclos: DFS con tres colores
+    // ciclos de requisitos: DFS con tres colores sobre las aristas fuertes
     const color = new Map(), stack = [], cycles = [];
     const visit = (id) => {
       color.set(id, 1); stack.push(id);
@@ -243,19 +263,78 @@ item        → ID | 'libre' NUMERO`;
       stack.pop(); color.set(id, 2);
     };
     for (const id of ids) if (!color.get(id)) visit(id);
+    // componentes fuertemente conexas (Tarjan) del grafo con aristas fuertes y débiles
+    const comp = new Map(), comps = [], idx = new Map(), low = new Map(), pila = [], enPila = new Set();
+    let k = 0;
+    const tarjan = (v) => {
+      idx.set(v, k); low.set(v, k); k++; pila.push(v); enPila.add(v);
+      for (const w of [...g.get(v).req, ...g.get(v).co]) {
+        if (!idx.has(w)) { tarjan(w); low.set(v, Math.min(low.get(v), low.get(w))); }
+        else if (enPila.has(w)) low.set(v, Math.min(low.get(v), idx.get(w)));
+      }
+      if (low.get(v) === idx.get(v)) {
+        const c = []; let w;
+        do { w = pila.pop(); enPila.delete(w); comp.set(w, comps.length); c.push(w); } while (w !== v);
+        comps.push(c);
+      }
+    };
+    for (const id of ids) if (!idx.has(id)) tarjan(id);
+    const enCiclo = new Set(cycles.flatMap((c) => c.ids));
+    const mixtos = [], juntas = [];
+    for (const c of comps) {
+      if (c.length < 2) continue;
+      const fuerte = c.some((v) => g.get(v).req.some((w) => comp.get(w) === comp.get(v)));
+      if (fuerte) { if (!c.some((v) => enCiclo.has(v))) mixtos.push(c); continue; }
+      juntas.push(c); // solo correquisitos mutuos: se cursan en el mismo semestre
+    }
+    const incompatibles = juntas.filter((c) => {
+      const cr = c.reduce((a, v) => a + sym.get(v).creditos, 0), of = new Set(c.map((v) => sym.get(v).node.oferta && sym.get(v).node.oferta.valor).filter(Boolean));
+      return cr > tope || of.size > 1;
+    });
     let L = 0, ruta = [];
-    if (!cycles.length) {
+    if (!cycles.length && !mixtos.length && !incompatibles.length) {
       const anc = (id) => { const n = g.get(id); if (n.anc) return n.anc; n.anc = new Set(); for (const r of n.req) { n.anc.add(r); for (const a of anc(r)) n.anc.add(a); } return n.anc; };
       const desc = (id) => { const n = g.get(id); if (n.desc) return n.desc; n.desc = new Set(); for (const r of n.desbloquea) { n.desc.add(r); for (const a of desc(r)) n.desc.add(a); } return n.desc; };
-      // nivel: semestre más temprano posible. Un requisito de N créditos necesita al menos ceil(N/tope) semestres previos.
-      const niv = (id) => { const n = g.get(id); if (n.nivel) return n.nivel; n.nivel = 1 + Math.max(0, ...n.req.map(niv), ...n.cred.map((c) => Math.ceil(c.n / tope))); return n.nivel; };
-      const alt = (id) => { const n = g.get(id); if (n.altura) return n.altura; n.altura = 1 + Math.max(0, ...n.desbloquea.map(alt)); return n.altura; };
-      for (const id of ids) { anc(id); desc(id); L = Math.max(L, niv(id) + alt(id) - 1); }
-      for (const id of ids) { const n = g.get(id); n.holgura = L - (n.nivel + n.altura - 1); }
-      let cur = ids.find((id) => g.get(id).holgura === 0 && g.get(id).nivel === 1);
-      while (cur) { ruta.push(cur); const n = g.get(cur); cur = n.desbloquea.find((x) => g.get(x).holgura === 0 && g.get(x).nivel === n.nivel + 1); }
+      for (const id of ids) { anc(id); desc(id); }
+      // Método de la ruta crítica sobre el grafo condensado (cada componente es un bloque que va junto).
+      // Inicio más temprano: después de los requisitos, no antes de los correquisitos, con la paridad de la oferta.
+      // Un requisito de N créditos necesita al menos ceil(N/tope) semestres previos.
+      const paridad = (c) => { for (const v of comps[c]) { const o = sym.get(v).node.oferta; if (o) return o.valor === 'par' ? 0 : 1; } return null; };
+      const sube = (x, p) => (p === null || x % 2 === p ? x : x + 1), baja = (x, p) => (p === null || x % 2 === p ? x : x - 1);
+      const temprano = new Map(), tarde = new Map();
+      const E = (c) => {
+        if (temprano.has(c)) return temprano.get(c);
+        let x = 1;
+        for (const v of comps[c]) {
+          const n = g.get(v);
+          for (const r of n.req) x = Math.max(x, E(comp.get(r)) + 1);
+          for (const r of n.co) if (comp.get(r) !== c) x = Math.max(x, E(comp.get(r)));
+          for (const cr of n.cred) x = Math.max(x, 1 + Math.ceil(cr.n / tope));
+        }
+        x = sube(x, paridad(c)); temprano.set(c, x); return x;
+      };
+      comps.forEach((_, c) => { L = Math.max(L, E(c)); });
+      const succ = comps.map(() => []);
+      for (const id of ids) { const n = g.get(id); for (const r of n.req) succ[comp.get(r)].push([comp.get(id), 1]); for (const r of n.co) if (comp.get(r) !== comp.get(id)) succ[comp.get(r)].push([comp.get(id), 0]); }
+      const T = (c) => { // inicio más tardío sin atrasar el grado
+        if (tarde.has(c)) return tarde.get(c);
+        let x = L;
+        for (const [d, w] of succ[c]) x = Math.min(x, T(d) - w);
+        x = baja(x, paridad(c)); tarde.set(c, x); return x;
+      };
+      for (const id of ids) {
+        const n = g.get(id), c = comp.get(id);
+        n.nivel = E(c); n.tardio = T(c); n.holgura = n.tardio - n.nivel; n.altura = L - n.tardio + 1;
+      }
+      // Ruta crítica: la cadena de requisitos que fija el largo. Se reconstruye hacia atrás desde la materia que
+      // termina más tarde, tomando en cada paso el requisito que termina más tarde (puede incluir esperas por la oferta).
+      let cur = ids.filter((id) => g.get(id).nivel === L).sort((a, b) => g.get(b).altura - g.get(a).altura)[0];
+      while (cur) {
+        ruta.unshift(cur); const n = g.get(cur);
+        cur = n.req.slice().sort((a, b) => g.get(b).nivel - g.get(a).nivel || g.get(a).holgura - g.get(b).holgura)[0];
+      }
     }
-    return { g, cycles, imposibles, L, ruta };
+    return { g, cycles, imposibles, coFaltantes, mixtos, incompatibles, L, ruta };
   }
 
   function analyze(ast) {
@@ -314,6 +393,16 @@ item        → ID | 'libre' NUMERO`;
         vistos.add(a.id);
       }
     }
+    for (const s of sym.values()) {
+      const vistos = new Set();
+      for (const r of s.node.correquisitos) {
+        if (r.id === s.id) D('error', 'E003', `${s.id} es correquisito de sí misma`, 'Elimina la referencia a sí misma.', r);
+        else if (!sym.has(r.id) && !externas.has(r.id)) D('error', 'E002', `${s.id} tiene como correquisito a ${r.id}, que no está declarada`, sugerir(r.id) || `Declara la materia ${r.id}.`, r);
+        else if (vistos.has(r.id)) D('warn', 'W002', `${r.id} aparece dos veces en los correquisitos de ${s.id}`, 'Deja una sola mención.', r);
+        else if (s.node.requiere.some((c) => c.alts.length === 1 && c.alts[0].id === r.id)) D('warn', 'W004', `${r.id} es requisito y correquisito de ${s.id}`, 'Como requisito ya va antes; quítala de los correquisitos.', r);
+        vistos.add(r.id);
+      }
+    }
     for (const g of grupos) {
       for (const r of g.incluye) {
         if (!sym.has(r.id)) D('error', 'E002', `El grupo "${g.nombre}" incluye ${r.id}, que no está declarada`, sugerir(r.id) || `Declara la materia ${r.id} en el grupo al que pertenece.`, r);
@@ -337,14 +426,23 @@ item        → ID | 'libre' NUMERO`;
       const ref = sym.get(c.de).node.requiere.flatMap((x) => x.alts).find((a) => a.id === c.a);
       D('error', 'E004', `Ciclo de prerrequisitos: ${[...c.ids, c.ids[0]].join(' → ')}`, 'Ninguna de estas materias se podría cursar nunca. Rompe el ciclo quitando uno de los prerrequisitos.', ref);
     }
+    for (const f of gr.coFaltantes) D('error', 'E011', `${f.id} tiene como correquisito a ${f.ref.id}, que no está en la selección del plan`, `Selecciona ${f.ref.id} en su grupo de optativas o quita el correquisito.`, f.ref);
+    for (const c of gr.mixtos) {
+      const m = sym.get(c[0]).node;
+      D('error', 'E012', `Requisitos y correquisitos forman un ciclo imposible entre ${c.join(', ')}`, 'Un requisito obliga a cursar antes y un correquisito a cursar a la vez o antes: no pueden apuntarse en círculo.', { line: m.line, col: m.col, start: m.start, end: m.end });
+    }
+    for (const c of gr.incompatibles) {
+      const m = sym.get(c[0]).node, cr = c.reduce((a, v) => a + sym.get(v).creditos, 0);
+      D('error', 'E013', `${c.join(', ')} son correquisitos mutuos y deben cursarse juntas, pero ${cr > tope ? `suman ${cr} créditos y superan el tope de ${tope}` : 'tienen ofertas incompatibles (par e impar)'}`, 'Quita uno de los correquisitos o ajusta la oferta y el tope.', { line: m.line, col: m.col, start: m.start, end: m.end });
+    }
     for (const im of gr.imposibles) D('error', 'E010', `${im.id} requiere ${textoClausula(im.clausula)}, pero ninguna de esas materias está en la selección del plan`, 'Elige una de las alternativas en su grupo (ponla primero) o cambia el requisito.', im.clausula.alts[0]);
     // bloques de libre elección como materias sin requisitos
     const pseudo = new Map();
     for (let rest = libreTotal, k = 1; rest > 0; k++) { const cr = rest >= 6 || rest === 3 ? 3 : rest; rest -= cr; pseudo.set(`libre#${k}`, { id: `libre#${k}`, nombre: 'Libre elección', creditos: cr, libre: true, componente: libreColor, agrupacion: null, color: libreColor }); }
     let metrics = null;
-    if (!gr.cycles.length) {
+    if (!gr.cycles.length && !gr.mixtos.length && !gr.incompatibles.length) {
       for (const id of ids) { const n = gr.g.get(id); for (const r of n.req) { if (!n.unica.has(r)) continue; const via = n.req.find((q) => q !== r && gr.g.get(q).anc.has(r)); if (via) D('warn', 'W001', `Prerrequisito redundante: ${id} requiere ${r}, pero ${via} ya lo exige`, `Puedes quitar ${r} de la lista sin cambiar el plan.`, n.unica.get(r)); } }
-      for (const id of pseudo.keys()) gr.g.set(id, { req: [], cred: [], desbloquea: [], anc: new Set(), desc: new Set(), nivel: 1, altura: 1, holgura: Math.max(0, gr.L - 1) });
+      for (const id of pseudo.keys()) gr.g.set(id, { req: [], cred: [], co: [], desbloquea: [], anc: new Set(), desc: new Set(), nivel: 1, tardio: gr.L, altura: 1, holgura: Math.max(0, gr.L - 1) });
       const orden = [...ids, ...pseudo.keys()];
       metrics = { rutaCritica: gr.ruta, largoCritico: gr.L, totalCreditos: orden.reduce((a, id) => a + (sym.get(id) || pseudo.get(id)).creditos, 0) };
     }
@@ -367,36 +465,136 @@ item        → ID | 'libre' NUMERO`;
   }
   const info = (sem, vista, id) => sem.sym.get(id) || (vista && vista.pseudo.get(id)) || sem.pseudo.get(id);
 
-  function listSchedule(sem, tope, order) { // planificación por lista con prioridad
+  const correquisitosDe = (sem, id) => (sem.graph.get(id) || {}).co || [];
+  // Planificación por lista con prioridad. En cada semestre recorre las materias en orden y toma las que caben,
+  // tienen sus requisitos aprobados y se dictan en ese semestre. Una materia con correquisitos pendientes entra
+  // junto con ellos (su cierre) o no entra.
+  function listSchedule(sem, tope, order) {
     const done = new Set(), cred = new Map(), left = new Set(order), plan = [];
+    let vacios = 0;
     while (left.size) {
-      let load = 0; const pick = [];
-      for (const id of order) {
-        if (!left.has(id)) continue;
-        const s = info(sem, null, id);
-        if (load + s.creditos <= tope && !pendiente(sem, s, done, cred)) { pick.push(s); load += s.creditos; }
+      const k = plan.length + 1, pick = new Set();
+      let load = 0;
+      const disponible = (id) => { const s = info(sem, null, id); return left.has(id) && !pick.has(id) && ofertaOk(s, k) && !pendiente(sem, s, done, cred); };
+      const cierre = (id) => {
+        const out = [id];
+        for (let i = 0; i < out.length; i++) for (const c of correquisitosDe(sem, out[i])) {
+          if (done.has(c) || pick.has(c) || out.includes(c)) continue;
+          if (!disponible(c)) return null;
+          out.push(c);
+        }
+        return out;
+      };
+      for (let cambio = true; cambio;) {
+        cambio = false;
+        for (const id of order) {
+          if (!disponible(id)) continue;
+          const grupo = cierre(id); if (!grupo) continue;
+          const cr = grupo.reduce((a, x) => a + info(sem, null, x).creditos, 0);
+          if (load + cr <= tope) { for (const x of grupo) pick.add(x); load += cr; cambio = true; }
+        }
       }
-      if (!pick.length) return null;
-      for (const s of pick) { left.delete(s.id); aprobar(s, done, cred); }
-      plan.push(pick.map((s) => s.id));
+      if (!pick.size) { if (++vacios > 1) return null; plan.push([]); continue; } // un semestre vacío puede deberse a la oferta
+      vacios = 0;
+      for (const id of pick) { left.delete(id); aprobar(info(sem, null, id), done, cred); }
+      plan.push(order.filter((id) => pick.has(id)));
     }
     return plan;
   }
-  function lowerBound(sem, tope) { return Math.max(sem.metrics.largoCritico, Math.ceil(sem.metrics.totalCreditos / tope)); }
+  // Cota inferior: el mayor entre la ruta crítica (recalculada para este tope, porque los requisitos por créditos
+  // dependen de él) y los créditos totales divididos por el tope.
+  function lowerBound(sem, tope) {
+    const L = tope === sem.tope ? sem.metrics.largoCritico : buildGraph(sem, sem.ids, tope).L;
+    return Math.max(L, Math.ceil(sem.metrics.totalCreditos / tope));
+  }
+  // Construye la vista del pénsum para otra selección de optativas (null si la selección no es válida).
+  function seleccionar(sem, ids) {
+    const gr = buildGraph(sem, ids, sem.tope);
+    if (gr.cycles.length || gr.mixtos.length || gr.incompatibles.length || gr.imposibles.length || gr.coFaltantes.length) return null;
+    for (const id of sem.pseudo.keys()) gr.g.set(id, { req: [], cred: [], co: [], desbloquea: [], anc: new Set(), desc: new Set(), nivel: 1, tardio: gr.L, altura: 1, holgura: Math.max(0, gr.L - 1) });
+    const orden = [...ids, ...sem.pseudo.keys()];
+    return { ...sem, ids, orden, graph: gr.g, metrics: { rutaCritica: gr.ruta, largoCritico: gr.L, totalCreditos: orden.reduce((a, id) => a + info(sem, null, id).creditos, 0) } };
+  }
 
-  function plan(sem, tope, modo) {
+  function plan(sem, tope, modo, reinicios = 400) {
     const { orden, graph } = sem;
     if (modo === 'ingenuo') return listSchedule(sem, tope, orden); // orden de declaración
     const key = (id) => { const n = graph.get(id); return n.altura * 1e6 + n.desc.size * 1e3 + info(sem, null, id).creditos; };
     let best = listSchedule(sem, tope, [...orden].sort((a, b) => key(b) - key(a)));
     if (!best) return null;
     const cota = lowerBound(sem, tope), rnd = mulberry(20262);
-    for (let k = 0; k < 400 && best.length > cota; k++) { // reinicios aleatorios sobre la prioridad
+    for (let k = 0; k < reinicios && best.length > cota; k++) { // reinicios aleatorios sobre la prioridad
       const noise = new Map(orden.map((id) => [id, key(id) * (1 + (rnd() - 0.5) * 0.9)]));
       const cand = listSchedule(sem, tope, [...orden].sort((a, b) => noise.get(b) - noise.get(a)));
       if (cand && cand.length < best.length) best = cand;
     }
     return best;
+  }
+
+  // Selección de optativas por búsqueda local. Parte de la selección por defecto (primera opción de cada grupo)
+  // y prueba cambiar una optativa por otra del mismo grupo o quitar una que sobra. Acepta el cambio si mejora,
+  // en este orden: semestres del plan optimizado, créditos totales y largo de la ruta crítica.
+  // Termina cuando ningún cambio mejora (óptimo local) o cuando el plan alcanza la cota de la mejor selección posible.
+  function optimizarOptativas(sem, tope, opciones = {}) {
+    const obligatorias = sem.ids.filter((id) => sem.sym.get(id).obligatoria);
+    const grupos = sem.grupos.map((g) => ({ g, elegidas: [...g.elegidas] }));
+    const idsDe = (gs) => [...new Set([...obligatorias, ...gs.flatMap((x) => x.elegidas)])];
+    const cumple = (gs) => { // cada grupo completa sus créditos sin contar materias que ya cuentan en otro lado
+      const usadas = new Set(obligatorias);
+      for (const x of gs) {
+        let acc = 0;
+        for (const id of x.elegidas) if (!usadas.has(id)) { usadas.add(id); acc += sem.sym.get(id).creditos; }
+        if (acc < x.g.creditos) return false;
+      }
+      return true;
+    };
+    let evaluadas = 0, podadas = 0;
+    // Poda: si la cota inferior de la selección ya es mayor que los semestres actuales, o es igual y no mejora
+    // ni créditos ni ruta crítica, no puede ganar y no se planifica.
+    const evaluar = (gs, actual) => {
+      if (!cumple(gs)) return null;
+      const v = seleccionar(sem, idsDe(gs)); if (!v) return null;
+      evaluadas++;
+      if (actual) {
+        const cota = lowerBound(v, tope), [n, cr, L] = actual.puntaje;
+        if (cota > n || (cota === n && v.metrics.totalCreditos >= cr && (v.metrics.totalCreditos > cr || v.metrics.largoCritico >= L))) { podadas++; return null; }
+      }
+      const p = plan(v, tope, 'optimizado', actual ? 25 : 400); if (!p) return null;
+      return { v, plan: p, puntaje: [p.length, v.metrics.totalCreditos, v.metrics.largoCritico], gs };
+    };
+    const mejor = (a, b) => { for (let i = 0; i < 3; i++) if (a.puntaje[i] !== b.puntaje[i]) return a.puntaje[i] < b.puntaje[i]; return false; };
+    const inicial = evaluar(grupos);
+    if (!inicial) return null;
+    let actual = inicial, rondas = 0;
+    const max = opciones.maxRondas || 30;
+    for (let cambio = true; cambio && rondas < max;) {
+      cambio = false; rondas++;
+      const enUso = new Set(idsDe(actual.gs));
+      for (let gi = 0; gi < actual.gs.length; gi++) {
+        const x = actual.gs[gi];
+        const vecinos = [];
+        for (const sale of x.elegidas) {
+          vecinos.push(x.elegidas.filter((id) => id !== sale)); // quitar una que sobra
+          for (const entra of x.g.opciones) if (!enUso.has(entra)) vecinos.push(x.elegidas.map((id) => (id === sale ? entra : id))); // cambiar
+        }
+        for (const el of vecinos) {
+          const gs = actual.gs.map((y, j) => (j === gi ? { g: y.g, elegidas: el } : y));
+          const r = evaluar(gs, actual);
+          if (r && mejor(r, actual)) { actual = r; cambio = true; break; }
+        }
+        if (cambio) break;
+      }
+    }
+    const cambios = [];
+    actual.gs.forEach((x, i) => {
+      const antes = grupos[i].elegidas, despues = x.elegidas;
+      const sale = antes.filter((id) => !despues.includes(id)), entra = despues.filter((id) => !antes.includes(id));
+      if (sale.length || entra.length) cambios.push({ grupo: x.g.nombre, sale, entra });
+    });
+    // plan final con todos los reinicios
+    const final = plan(actual.v, tope, 'optimizado');
+    if (final && final.length < actual.plan.length) { actual.plan = final; actual.puntaje[0] = final.length; }
+    return { vista: actual.v, semestres: actual.plan, puntaje: actual.puntaje, inicial: inicial.puntaje, cambios, evaluadas, podadas, rondas, cota: lowerBound(actual.v, tope) };
   }
 
   // Verificador: comprueba un plan escrito a mano (bloque 'plan') contra todas las reglas del pénsum.
@@ -417,6 +615,13 @@ item        → ID | 'libre' NUMERO`;
     const done = new Set(), cred = new Map();
     P.hijos.forEach((S, i) => {
       const cur = sems[i].map((id) => sym.get(id) || pseudo.get(id)), load = cur.reduce((a, s) => a + s.creditos, 0);
+      for (const s of cur) {
+        if (!ofertaOk(s, i + 1)) D('error', 'P010', `${s.id} solo se ofrece en semestres ${s.node.oferta.valor === 'par' ? 'pares' : 'impares'} y está en el semestre ${i + 1}`, 'Muévela a un semestre con la paridad de su oferta.', S);
+        for (const r of (s.node && s.node.correquisitos) || []) {
+          if (sem.externas.has(r.id) || !sym.has(r.id)) continue;
+          if (!done.has(r.id) && !sems[i].includes(r.id)) D('error', 'P009', `${s.id} va en el semestre ${i + 1} sin su correquisito ${r.id} (antes o en el mismo semestre)`, `Pon ${r.id} en el mismo semestre o antes.`, S);
+        }
+      }
       for (const s of cur) { const c = pendiente(sem, s, done, cred); if (c) D('error', 'P003', `${s.id} va en el semestre ${i + 1} sin haber cumplido: ${textoClausula(c)}`, 'Mueve la materia a un semestre posterior al de su requisito.', S.items.find((it) => it.id === s.id)); }
       if (load > tope) D('error', 'P004', `el semestre ${i + 1} suma ${load} créditos y supera el tope de ${tope}`, 'Mueve una materia a otro semestre o sube el tope.', S);
       else if (minimo && load < minimo && i < sems.length - 1) D('warn', 'P005', `el semestre ${i + 1} suma ${load} créditos, menos del mínimo de ${minimo}`, 'Inscribir menos del mínimo requiere autorización.', S);
@@ -434,7 +639,7 @@ item        → ID | 'libre' NUMERO`;
     for (const id of visto.keys()) if (!sym.get(id).obligatoria && !usadas.has(id)) libres += sym.get(id).creditos;
     if (libres < sem.libreTotal) D('error', 'P008', `tiene ${libres} créditos de libre elección y se exigen ${sem.libreTotal}`, "Agrega créditos con 'libre N' u optativas adicionales.", P);
     const reales = [...visto.keys()], gr = buildGraph(sem, reales, tope);
-    for (const id of pseudo.keys()) gr.g.set(id, { req: [], cred: [], desbloquea: [], anc: new Set(), desc: new Set(), nivel: 1, altura: 1, holgura: Math.max(0, gr.L - 1) });
+    for (const id of pseudo.keys()) gr.g.set(id, { req: [], cred: [], co: [], desbloquea: [], anc: new Set(), desc: new Set(), nivel: 1, tardio: gr.L, altura: 1, holgura: Math.max(0, gr.L - 1) });
     return { nombre: P.nombre, semestres: sems, pseudo, graph: gr.g, diags, valido: !diags.some((d) => d.sev === 'error'), line: P.line,
       creditos: [...reales, ...pseudo.keys()].reduce((a, id) => a + (sym.get(id) || pseudo.get(id)).creditos, 0) };
   }
@@ -473,6 +678,6 @@ item        → ID | 'libre' NUMERO`;
     return { tokens: lx.tokens, ast: ps.ast, sem, planes, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
   }
 
-  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
+  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, seleccionar, optimizarOptativas, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Malla = api;
 })(typeof window !== 'undefined' ? window : globalThis);

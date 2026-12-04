@@ -6,9 +6,10 @@ area "Formación básica" {
   materia INTRO "Introducción a la Ingeniería" 2 creditos
   materia ECON  "Economía General" 3 creditos
   materia FIS1  "Física Mecánica" 4 creditos requiere CALC1
+  materia LABF  "Laboratorio de Física" 1 creditos correquisito FIS1
   materia FIS2  "Electricidad y Magnetismo" 4 creditos requiere FIS1, CALC2
   materia GEST  "Gerencia de Proyectos" 3 creditos requiere IS1, ECON
-  materia TDG   "Trabajo de Grado" 6 creditos requiere ARQS, COMP, DIST
+  materia TDG   "Trabajo de Grado" 6 creditos requiere ARQS, COMP, DIST, 6 creditos de "Electivas"
 }
 
 area "Matemáticas" {
@@ -30,8 +31,7 @@ area "Computación" {
   materia LENG  "Lenguajes de Programación" 3 creditos requiere EDA
   materia TEO   "Teoría de la Computación" 3 creditos requiere DISC2
   materia COMP  "Compiladores" 3 creditos requiere TEO, LENG
-  materia IA    "Inteligencia Artificial" 3 creditos requiere ALG, PROB
-  materia ML    "Aprendizaje de Máquina" 3 creditos requiere IA, ALIN
+  materia IA    "Inteligencia Artificial" 3 creditos requiere ALG, PROB oferta par
 }
 
 area "Sistemas y redes" {
@@ -40,11 +40,23 @@ area "Sistemas y redes" {
   materia REDES "Redes de Computadores" 3 creditos requiere SO
   materia DIST  "Sistemas Distribuidos" 3 creditos requiere REDES
   materia BD    "Bases de Datos" 3 creditos requiere EDA
-  materia BD2   "Bases de Datos Avanzadas" 3 creditos requiere BD
 }
 
 area "Ingeniería de software" {
   materia IS1   "Ingeniería de Software I" 3 creditos requiere POO, BD
   materia IS2   "Ingeniería de Software II" 3 creditos requiere IS1
   materia ARQS  "Arquitectura de Software" 3 creditos requiere IS2
+}
+
+# Correquisito: la materia se cursa antes o en el mismo semestre. Oferta: solo semestres pares o impares.
+# Electivas: hay que aprobar 6 créditos y el trabajo de grado las exige. Por defecto se toman las
+# primeras opciones: suman más créditos y una de ellas va al final de la cadena de requisitos.
+area "Electivas" {
+  elige 6 creditos "Electivas de profundización" {
+    materia PSA   "Patrones de Software Avanzados" 3 creditos requiere ARQS
+    materia ML    "Aprendizaje de Máquina" 4 creditos requiere IA, ALIN
+    materia SEG   "Seguridad Informática" 3 creditos requiere REDES oferta impar
+    materia WEB   "Desarrollo Web" 3 creditos requiere POO
+    materia BD2   "Bases de Datos Avanzadas" 3 creditos requiere BD
+  }
 }

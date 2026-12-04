@@ -270,8 +270,11 @@
       },
       incluye(n) { return { type: 'Incluye', refs: toks(n).filter((t) => t.type === 'ID').map((t) => ({ type: 'Ref', id: t.value, ...pos(t) })) }; },
       materia(n) {
-        const [kw, id, nom, cr] = toks(n), cod = trasPalabra(n, 'codigo'), req = nodos(n, 'requisitos')[0];
-        return { type: 'Materia', id: id.value, nombre: nom.value, creditos: cr.value, codigo: cod ? cod.tok.value : null, requiere: req ? requisitos(req) : [],
+        const [kw, id, nom, cr] = toks(n), cod = trasPalabra(n, 'codigo'), req = nodos(n, 'requisitos')[0], par = nodos(n, 'paridad')[0];
+        const iCo = n.hijos.findIndex((h) => h.tok && h.tok.type === 'RESERVADA' && h.tok.value === 'correquisito');
+        const correquisitos = iCo < 0 ? [] : n.hijos.slice(iCo + 1).filter((h) => h.tok && h.tok.type === 'ID').map((h) => ({ type: 'Ref', id: h.tok.value, ...pos(h.tok) }));
+        const oferta = par ? { valor: toks(par)[0].value, ...pos(toks(par)[0]) } : null;
+        return { type: 'Materia', id: id.value, nombre: nom.value, creditos: cr.value, codigo: cod ? cod.tok.value : null, requiere: req ? requisitos(req) : [], correquisitos, oferta,
           line: kw.line, col: id.col, start: id.start, end: id.end, crTok: pos(cr) };
       },
       libre(n) { const num = toks(n)[1]; return { type: 'Libre', creditos: num.value, ...pos(num) }; },

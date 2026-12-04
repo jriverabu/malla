@@ -25,7 +25,7 @@ python3 -m http.server 8000
 node test.js
 ```
 
-Corre 98 pruebas con aserciones, agrupadas por fase (léxico, sintaxis, semántica, verificador, planificación, pénsum real, generación, gramática LL(1), parser LL(1) y autómatas), e imprime el resumen. Sale con código 1 si alguna falla. Con `node test.js --planes` imprime además la comparación entre el planificador ingenuo, el optimizado y la cota inferior para varios topes.
+Corre 116 pruebas con aserciones, agrupadas por fase (léxico, sintaxis, semántica, verificador, planificación, optativas, pénsum real, generación, gramática LL(1), parser LL(1) y autómatas), e imprime el resumen. Sale con código 1 si alguna falla. Con `node test.js --planes` imprime además la comparación entre el planificador ingenuo, el optimizado y la cota inferior para varios topes.
 
 **Regenerar los ejemplos.** Los programas de ejemplo viven en `ejemplos/*.malla`. Después de editarlos:
 
@@ -55,6 +55,8 @@ Para un pénsum real hay más construcciones:
 | `incluye X` | Dentro de un `elige`: la materia X, declarada en otro grupo, también cuenta aquí. |
 | `requiere A o B, C` | La coma es "y"; `o` separa alternativas. |
 | `requiere 40 creditos de "..."` | Requisito por créditos aprobados de un componente o agrupación. |
+| `correquisito A, B` | A y B se cursan antes o en el mismo semestre. |
+| `oferta par` / `oferta impar` | La materia solo se dicta en semestres pares o impares. |
 | `libre N creditos` | Créditos de libre elección. |
 | `externa X "..."` | Requisito que se cumple fuera del plan (nivelación u otro programa). |
 | `minimo N creditos` | Mínimo de créditos por semestre. |
@@ -71,7 +73,8 @@ Todo el compilador está en `malla.js`, sin dependencias, y corre igual en el na
 | Léxico | `lex` | Corta el texto en tokens con su posición. Reporta cadenas sin cerrar y caracteres inválidos. |
 | Sintaxis | `parse` | Descenso recursivo. Recuperación en modo pánico (salta a la siguiente declaración) y por inserción (si falta `creditos`). |
 | Semántica | `analyze` | Tabla de símbolos, contabilidad de créditos, resolución de nombres con sugerencias, selección de optativas, ciclos, prerrequisitos redundantes y métricas del grafo. |
-| Planificación | `plan` | Asigna materias a semestres respetando el tope. |
+| Planificación | `plan` | Asigna materias a semestres respetando el tope, la oferta y los correquisitos. |
+| Optativas | `optimizarOptativas` | Busca la selección de optativas que minimiza semestres y créditos. |
 | Verificación | `verifyPlan` | Comprueba un plan escrito a mano contra todas las reglas. |
 | Generación | `toMermaid`, `toJSON`, `toText` | Emite el plan en tres formatos. |
 
@@ -103,7 +106,7 @@ Todo el compilador está en `malla.js`, sin dependencias, y corre igual en el na
 
 **2. Verificador de planes.** Un bloque `plan` se comprueba contra el pénsum: prerrequisitos, requisitos por créditos, tope y mínimo por semestre, obligatorias faltantes, grupos de optativas incompletos y créditos de libre elección.
 
-**3. Demostración de que la gramática es LL(1) y parser dirigido por tabla.** El compilador calcula FIRST, FOLLOW y la tabla LL(1) de su propia gramática. La gramática de Malla queda en 70 producciones BNF sin ningún conflicto, lo que demuestra que el descenso recursivo decide siempre con un token y nunca retrocede. Un segundo parser, genérico, usa solo la pila y la tabla, y produce exactamente el mismo árbol que el descenso recursivo (posiciones incluidas) en todos los ejemplos. Una prueba de mutaciones altera 600 programas al azar y verifica que los dos parsers aceptan y rechazan exactamente los mismos.
+**3. Demostración de que la gramática es LL(1) y parser dirigido por tabla.** El compilador calcula FIRST, FOLLOW y la tabla LL(1) de su propia gramática. La gramática de Malla queda en 78 producciones BNF sin ningún conflicto, lo que demuestra que el descenso recursivo decide siempre con un token y nunca retrocede. Un segundo parser, genérico, usa solo la pila y la tabla, y produce exactamente el mismo árbol que el descenso recursivo (posiciones incluidas) en todos los ejemplos. Una prueba de mutaciones altera 600 programas al azar y verifica que los dos parsers aceptan y rechazan exactamente los mismos.
 
 ## Resultados con el pénsum real
 
@@ -114,15 +117,19 @@ Todo el compilador está en `malla.js`, sin dependencias, y corre igual en el na
 
 **4. Léxico generado por autómatas.** Las reglas del léxico se escriben como 10 expresiones regulares. El compilador las convierte en un AFN de 43 estados (Thompson), luego en un AFD de 14 (subconjuntos) y lo minimiza a 11 estados. El escáner generado produce exactamente los mismos tokens, posiciones y errores que el escrito a mano en todos los ejemplos y en 2000 textos aleatorios. La minimización se valida con el ejemplo clásico `(a|b)*abb` del libro del dragón, que queda en 4 estados.
 
+**5. Correquisitos, oferta por semestre y selección de optativas.** `correquisito` es una arista débil del grafo (antes o en el mismo semestre) y `oferta par|impar` restringe la paridad del semestre. La semántica detecta ciclos imposibles entre requisitos y correquisitos (E012) y correquisitos mutuos que no caben juntos (E013) con componentes fuertemente conexas (Tarjan). La ruta crítica y la cota se calculan con el método de la ruta crítica sobre el grafo condensado, incluyendo las esperas por la oferta. El planificador mete cada materia junto con sus correquisitos pendientes. La selección de optativas se hace por búsqueda local (cambiar o quitar una optativa) con poda por la cota inferior: en el ejemplo ficticio cambia PSA y ML por SEG y WEB y baja de 9 a 8 semestres, igual a la cota; en el pénsum real confirma que la selección de la malla estándar ya es la mejor.
+
+Al ampliar la gramática, el análisis LL(1) confirmó que seguía sin conflictos, y la comparación entre parsers detectó que el árbol del parser LL(1) aún no tenía los campos nuevos hasta que se actualizó.
+
 ## Pruebas
 
-`node test.js` da 98/98. Las pruebas encontraron un error en la recuperación del parser: una construcción no permitida dentro de un bloque (por ejemplo `libre 3` dentro de `elige`) producía dos errores en cascada; ahora se salta la declaración completa y se reporta uno.
+`node test.js` da 116/116. Las pruebas encontraron un error en la recuperación del parser: una construcción no permitida dentro de un bloque (por ejemplo `libre 3` dentro de `elige`) producía dos errores en cascada; ahora se salta la declaración completa y se reporta uno.
 
 ## Limitaciones
 
 - El planificador es una heurística; con algunos topes queda a un semestre de la cota inferior.
-- La selección de optativas es la primera opción de cada grupo; no se optimiza.
-- No se modelan la nivelación, el cupo de créditos del artículo 11 del Estatuto Estudiantil ni la oferta por semestre.
+- La selección de optativas es una búsqueda local: encuentra un óptimo local, no garantiza el global (solo cuando alcanza la cota).
+- No se modelan la nivelación ni el cupo de créditos del artículo 11 del Estatuto Estudiantil. La oferta se modela solo por paridad del semestre y supone que el estudiante empieza en un semestre impar.
 - El tope de 18 créditos sale del máximo de la malla estándar; el estatuto solo fija el mínimo de 10.
 - Los identificadores cortos (`CALDIF`, `INGSOF1`) son propios; los códigos oficiales van en `codigo`.
 

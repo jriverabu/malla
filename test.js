@@ -32,6 +32,8 @@ function planCorrecto(sem, semestres, tope) {
     for (const id of s) {
       const m = sem.sym.get(id);
       if (!m) continue; // bloque de libre elección
+      if (m.node.oferta) assert.equal((i + 1) % 2 === 0, m.node.oferta.valor === 'par', `${id} en el semestre ${i + 1} contra su oferta ${m.node.oferta.valor}`);
+      for (const r of m.node.correquisitos) if (!sem.externas.has(r.id)) assert.ok(aprobadas.has(r.id) || s.includes(r.id), `${id} en el semestre ${i + 1} sin su correquisito ${r.id}`);
       for (const c of m.node.requiere) {
         const ok = c.alts.some((a) => a.type === 'Creditos' ? (creditosPor.get(a.de ? clave(a.de) : '*') || 0) >= a.n : sem.externas.has(a.id) || aprobadas.has(a.id));
         assert.ok(ok, `${id} en el semestre ${i + 1} sin cumplir sus requisitos`);
@@ -109,6 +111,13 @@ prueba('S001: modo pánico, el error no impide leer las declaraciones siguientes
 prueba('S001: construcción no permitida dentro de un bloque', () => {
   tiene(compilar('elige 3 creditos { libre 3 }\n'), 'S001');
 });
+prueba('Correquisitos y oferta en el AST', () => {
+  const { ast, errors } = M.parse(M.lex('materia L "L" 1 creditos requiere A correquisito F, G oferta impar').tokens);
+  assert.equal(errors.length, 0);
+  assert.deepEqual(ast.cuerpo[0].correquisitos.map((r) => r.id), ['F', 'G']);
+  assert.equal(ast.cuerpo[0].oferta.valor, 'impar');
+});
+prueba("S001: oferta sin 'par' ni 'impar'", () => { tiene(compilar('materia A "A" 3 creditos oferta todos\n'), 'S001'); });
 prueba('S001: bloque sin cerrar', () => { tiene(compilar('componente "C" { materia A "A" 3 creditos\n'), 'S001'); });
 prueba('Un plan escrito a mano se parsea aparte del pénsum', () => {
   const { ast } = M.parse(M.lex('materia A "A" 3 creditos\nplan "P" { semestre A, libre 3 }').tokens);
@@ -149,6 +158,25 @@ prueba('W002: prerrequisito repetido', () => { tiene(S('materia A "A" 3 creditos
 prueba('W003: dos materias con el mismo código oficial', () => {
   tiene(S('materia A "A" 3 creditos codigo "1"\nmateria B "B" 3 creditos codigo "1"'), 'W003');
 });
+prueba('E002 y E003 también para correquisitos', () => {
+  tiene(S('materia A "A" 3 creditos correquisito ZZ'), 'E002'); tiene(S('materia A "A" 3 creditos correquisito A'), 'E003');
+});
+prueba('E011: correquisito que es una optativa no seleccionada', () => {
+  tiene(S('elige 3 creditos "G" { materia X "X" 3 creditos\nmateria Y "Y" 3 creditos }\nmateria Z "Z" 3 creditos correquisito Y'), 'E011');
+});
+prueba('E012: ciclo entre requisito y correquisito', () => {
+  const r = S('materia A "A" 3 creditos requiere B\nmateria B "B" 3 creditos correquisito A');
+  tiene(r, 'E012'); assert.ok(!r.ok);
+});
+prueba('E013: correquisitos mutuos que no caben juntos en el tope', () => {
+  tiene(S('materia A "A" 8 creditos correquisito B\nmateria B "B" 8 creditos correquisito A'), 'E013');
+});
+prueba('E013: correquisitos mutuos con oferta par e impar', () => {
+  tiene(S('materia A "A" 3 creditos correquisito B oferta par\nmateria B "B" 3 creditos correquisito A oferta impar'), 'E013');
+});
+prueba('W004: la misma materia como requisito y correquisito', () => {
+  tiene(S('materia A "A" 3 creditos\nmateria B "B" 3 creditos requiere A correquisito A'), 'W004');
+});
 prueba('incluye hace que una materia cuente en otro grupo', () => {
   const r = S('elige 3 creditos "G1" { materia X "X" 3 creditos }\nelige 3 creditos "G2" { incluye X }');
   sinErrores(r); assert.ok(r.sem.grupos[1].opciones.includes('X'));
@@ -181,6 +209,13 @@ prueba('P007: grupo de optativas incompleto', () => {
   assert.ok(V('materia A "A" 3 creditos\nelige 3 creditos "G" { materia X "X" 3 creditos }', 'semestre A').codes.includes('P007'));
 });
 prueba('P008: faltan créditos de libre elección', () => { assert.ok(V('materia A "A" 3 creditos\nlibre 6 creditos', 'semestre A, libre 3').codes.includes('P008')); });
+prueba('P009: materia sin su correquisito', () => {
+  assert.ok(V('materia F "F" 4 creditos\nmateria L "L" 1 creditos correquisito F', 'semestre L semestre F').codes.includes('P009'));
+  assert.ok(V('materia F "F" 4 creditos\nmateria L "L" 1 creditos correquisito F', 'semestre F, L').p.valido);
+});
+prueba('P010: materia en un semestre que no corresponde a su oferta', () => {
+  assert.ok(V('materia A "A" 4 creditos oferta par\nmateria B "B" 4 creditos', 'semestre A, B').codes.includes('P010'));
+});
 prueba('Los errores de un plan no bloquean la compilación del pénsum', () => { assert.equal(V(BASE, 'semestre B').r.errores, 0); });
 
 // ======================================================================
@@ -199,8 +234,57 @@ for (const k of ['mini', 'ficticio', 'unal']) {
     for (const t of [10, 12, 14, 16, 18, 20, 24]) assert.ok(M.plan(r.sem, t, 'optimizado').length <= M.plan(r.sem, t, 'ingenuo').length, `tope ${t}`);
   });
 }
+prueba('Correquisitos mutuos van en el mismo semestre', () => {
+  const r = compilar('tope 9 creditos\nmateria FIS "F" 4 creditos correquisito LAB\nmateria LAB "L" 1 creditos correquisito FIS\nmateria A "A" 4 creditos requiere FIS');
+  sinErrores(r);
+  const p = M.plan(r.sem, 9, 'optimizado'); planCorrecto(r.sem, p, 9);
+  assert.ok(p.some((s) => s.includes('FIS') && s.includes('LAB')));
+});
+prueba('Un correquisito puede ir en un semestre anterior pero nunca después', () => {
+  const r = compilar('tope 4 creditos\nmateria FIS "F" 4 creditos\nmateria LAB "L" 1 creditos correquisito FIS');
+  const p = M.plan(r.sem, 4, 'optimizado'); planCorrecto(r.sem, p, 4);
+  assert.deepEqual(p, [['FIS'], ['LAB']]);
+});
+prueba('oferta par: la materia espera a un semestre par aunque esté disponible antes', () => {
+  const r = compilar('tope 9 creditos\nmateria A "A" 3 creditos oferta par\nmateria B "B" 3 creditos requiere A');
+  const p = M.plan(r.sem, 9, 'optimizado'); planCorrecto(r.sem, p, 9);
+  assert.deepEqual(p, [[], ['A'], ['B']]);
+  assert.equal(M.lowerBound(r.sem, 9), 3, 'la cota debe contar la espera por la oferta');
+});
+prueba('oferta impar después de un requisito salta al siguiente semestre impar', () => {
+  const r = compilar('tope 9 creditos\nmateria A "A" 3 creditos\nmateria B "B" 3 creditos requiere A oferta impar');
+  assert.deepEqual(M.plan(r.sem, 9, 'optimizado'), [['A'], [], ['B']]);
+  assert.equal(r.sem.graph.get('B').nivel, 3);
+});
+prueba('La cota se recalcula con el tope: requisitos por créditos', () => {
+  const r = compilar('tope 10 creditos\nmateria A "A" 10 creditos\nmateria B "B" 10 creditos\nmateria C "C" 2 creditos requiere 20 creditos');
+  assert.equal(M.lowerBound(r.sem, 10), 3);
+  assert.equal(M.lowerBound(r.sem, 20), 2);
+  assert.equal(M.plan(r.sem, 20, 'optimizado').length, 2);
+});
 prueba('Una materia que supera el tope no tiene plan posible', () => {
   const r = compilar('materia A "A" 6 creditos'); assert.equal(M.plan(r.sem, 3, 'optimizado'), null);
+});
+
+fase('Optativas');
+prueba('ficticio: la selección optimizada ahorra un semestre y alcanza la cota (óptimo demostrado)', () => {
+  const r = compilar(E.ficticio), o = M.optimizarOptativas(r.sem, 16);
+  assert.equal(M.plan(r.sem, 16, 'optimizado').length, 9);
+  assert.equal(o.semestres.length, 8); assert.equal(o.cota, 8);
+  assert.deepEqual(o.cambios.map((c) => [c.sale.sort(), c.entra.sort()]), [[['ML', 'PSA'], ['SEG', 'WEB']]]);
+});
+prueba('La selección optimizada es válida: grupos completos y plan correcto', () => {
+  const r = compilar(E.ficticio);
+  for (const t of [10, 12, 16, 20]) {
+    const o = M.optimizarOptativas(r.sem, t);
+    planCorrecto(o.vista, o.semestres, t);
+    for (const g of r.sem.grupos) assert.ok(g.opciones.filter((id) => o.vista.ids.includes(id)).reduce((a, id) => a + r.sem.sym.get(id).creditos, 0) >= g.creditos, g.nombre);
+    assert.ok(o.puntaje[0] <= o.inicial[0], `tope ${t}: nunca empeora`);
+  }
+});
+prueba('ISC UNAL: la malla estándar ya tiene la mejor selección (ningún cambio mejora)', () => {
+  const r = compilar(E.unal);
+  for (const t of [18, 24]) { const o = M.optimizarOptativas(r.sem, t); assert.equal(o.cambios.length, 0); assert.ok(o.podadas > 0, 'la poda por cota debe descartar candidatos'); }
 });
 
 // ======================================================================
