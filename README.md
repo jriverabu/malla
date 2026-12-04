@@ -25,7 +25,7 @@ python3 -m http.server 8000
 node test.js
 ```
 
-Corre 116 pruebas con aserciones, agrupadas por fase (léxico, sintaxis, semántica, verificador, planificación, optativas, pénsum real, generación, gramática LL(1), parser LL(1) y autómatas), e imprime el resumen. Sale con código 1 si alguna falla. Con `node test.js --planes` imprime además la comparación entre el planificador ingenuo, el optimizado y la cota inferior para varios topes.
+Corre 121 pruebas con aserciones, agrupadas por fase (léxico, sintaxis, semántica, verificador, planificación, optativas, pénsum real, generación, gramática LL(1), parser LL(1) y autómatas y planificador exacto), e imprime el resumen. Sale con código 1 si alguna falla. Con `node test.js --planes` imprime además la comparación entre el planificador ingenuo, el optimizado y la cota inferior para varios topes.
 
 **Regenerar los ejemplos.** Los programas de ejemplo viven en `ejemplos/*.malla`. Después de editarlos:
 
@@ -75,6 +75,7 @@ Todo el compilador está en `malla.js`, sin dependencias, y corre igual en el na
 | Semántica | `analyze` | Tabla de símbolos, contabilidad de créditos, resolución de nombres con sugerencias, selección de optativas, ciclos, prerrequisitos redundantes y métricas del grafo. |
 | Planificación | `plan` | Asigna materias a semestres respetando el tope, la oferta y los correquisitos. |
 | Optativas | `optimizarOptativas` | Busca la selección de optativas que minimiza semestres y créditos. |
+| Plan exacto | `exacto.js` | Ramificación y poda: encuentra el plan óptimo o demuestra que la cota no se alcanza. |
 | Verificación | `verifyPlan` | Comprueba un plan escrito a mano contra todas las reglas. |
 | Generación | `toMermaid`, `toJSON`, `toText` | Emite el plan en tres formatos. |
 
@@ -119,15 +120,21 @@ Todo el compilador está en `malla.js`, sin dependencias, y corre igual en el na
 
 **5. Correquisitos, oferta por semestre y selección de optativas.** `correquisito` es una arista débil del grafo (antes o en el mismo semestre) y `oferta par|impar` restringe la paridad del semestre. La semántica detecta ciclos imposibles entre requisitos y correquisitos (E012) y correquisitos mutuos que no caben juntos (E013) con componentes fuertemente conexas (Tarjan). La ruta crítica y la cota se calculan con el método de la ruta crítica sobre el grafo condensado, incluyendo las esperas por la oferta. El planificador mete cada materia junto con sus correquisitos pendientes. La selección de optativas se hace por búsqueda local (cambiar o quitar una optativa) con poda por la cota inferior: en el ejemplo ficticio cambia PSA y ML por SEG y WEB y baja de 9 a 8 semestres, igual a la cota; en el pénsum real confirma que la selección de la malla estándar ya es la mejor.
 
+**6. Planificador exacto por ramificación y poda (`exacto.js`).** Resuelve "¿se puede terminar en K semestres?" recorriendo, semestre por semestre, los conjuntos de materias inscribibles. Podas: fechas límite por la ruta crítica hacia atrás (las materias que vencen en el semestre actual son obligatorias), razonamiento energético por intervalos de semestres, semestre más temprano recalculado con lo aprobado (incluidos los requisitos por créditos de un área), carga mínima por semestre, dominancia (solo semestres maximales), memoria de estados fracasados y simetría de los bloques de libre elección. Prueba K desde la cota inferior hasta el plan heurístico: si encuentra un plan, es óptimo; si agota el árbol, K queda demostrado imposible. Con un presupuesto de nodos responde "desconocido" y da el intervalo donde está el óptimo.
+
+Resultados con el pénsum real: con tope 12 encuentra un plan de 14 semestres (la heurística daba 15) en 14 nodos; con tope 15 demuestra que 11 semestres no alcanzan, así que el de 12 es óptimo. Con topes 10, 14 y 17 no termina en el presupuesto (el problema es NP-difícil y con tope 17 la holgura es de solo 5 créditos en toda la carrera). En el ejemplo ficticio demuestra en un nodo que 8 semestres no alcanzan con la selección por defecto.
+
+Su corrección se comprueba contra una búsqueda por fuerza bruta en 200 pénsums aleatorios (con alternativas `o`, correquisitos, oferta y requisitos por créditos): coinciden en todos; en 2 la heurística quedaba por encima del óptimo y en 67 la cota simple no se alcanzaba. Esa prueba encontró un error en el código original: con requisitos alternativos (`A o B`) la ruta crítica tomaba siempre la primera alternativa, así que la cota inferior podía quedar por encima del óptimo. Ahora usa la alternativa que permite empezar antes.
+
 Al ampliar la gramática, el análisis LL(1) confirmó que seguía sin conflictos, y la comparación entre parsers detectó que el árbol del parser LL(1) aún no tenía los campos nuevos hasta que se actualizó.
 
 ## Pruebas
 
-`node test.js` da 116/116. Las pruebas encontraron un error en la recuperación del parser: una construcción no permitida dentro de un bloque (por ejemplo `libre 3` dentro de `elige`) producía dos errores en cascada; ahora se salta la declaración completa y se reporta uno.
+`node test.js` da 121/121. Las pruebas encontraron un error en la recuperación del parser: una construcción no permitida dentro de un bloque (por ejemplo `libre 3` dentro de `elige`) producía dos errores en cascada; ahora se salta la declaración completa y se reporta uno.
 
 ## Limitaciones
 
-- El planificador es una heurística; con algunos topes queda a un semestre de la cota inferior.
+- El planificador heurístico a veces queda a un semestre del óptimo; el exacto lo resuelve en varios casos, pero en otros (pénsum real con topes 10, 14 y 17) no termina dentro del presupuesto de nodos.
 - La selección de optativas es una búsqueda local: encuentra un óptimo local, no garantiza el global (solo cuando alcanza la cota).
 - No se modelan la nivelación ni el cupo de créditos del artículo 11 del Estatuto Estudiantil. La oferta se modela solo por paridad del semestre y supone que el estudiante empieza en un semestre impar.
 - El tope de 18 créditos sale del máximo de la malla estándar; el estatuto solo fija el mínimo de 10.
@@ -141,12 +148,14 @@ ui.js          lógica de la interfaz
 malla.js       compilador
 gramatica.js   FIRST/FOLLOW, tabla LL(1) y parser dirigido por tabla
 automatas.js   regex → AFN → AFD → AFD mínimo y escáner generado
+exacto.js      planificador exacto por ramificación y poda
 ejemplos/      programas de ejemplo (.malla)
 ejemplos.js    los ejemplos empaquetados para el navegador (generado)
 build.js       genera ejemplos.js
 test.js        pruebas por consola
 test_gramatica.js  pruebas de la gramática y del parser LL(1)
 test_automatas.js  pruebas del léxico generado
+test_exacto.js     pruebas del planificador exacto (incluye comparación con fuerza bruta)
 ```
 
 ## Referencias

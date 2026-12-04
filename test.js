@@ -2,7 +2,7 @@
 // Cada prueba hace aserciones; al final se imprime el resumen por fase y el código de salida es 1 si algo falla.
 const assert = require('node:assert/strict');
 const M = require('./malla.js'), E = require('./ejemplos.js');
-const G = require('./gramatica.js'), A = require('./automatas.js');
+const G = require('./gramatica.js'), A = require('./automatas.js'), X = require('./exacto.js');
 
 const resultados = []; // { fase, nombre, ok, error }
 let faseActual = '';
@@ -329,6 +329,7 @@ prueba('Texto con una sección por semestre', () => {
 // ======================================================================
 require('./test_gramatica.js')({ fase, prueba, assert, M, E, G });
 require('./test_automatas.js')({ fase, prueba, assert, M, E, G, A });
+require('./test_exacto.js')({ fase, prueba, assert, M, E, X, planCorrecto });
 
 // ---------- resumen ----------
 const fases = [...new Set(resultados.map((r) => r.fase))];

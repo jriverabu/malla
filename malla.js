@@ -236,9 +236,11 @@ item        → ID | 'libre' NUMERO`;
   function buildGraph(base, ids, tope) {
     const { sym, externas } = base, sel = new Set(ids), g = new Map(), imposibles = [], coFaltantes = [];
     for (const id of ids) {
-      const node = { req: [], cred: [], co: [], desbloquea: [], unica: new Map() }, m = sym.get(id).node;
+      const node = { req: [], cred: [], co: [], clausulas: [], desbloquea: [], unica: new Map() }, m = sym.get(id).node;
       for (const c of m.requiere) {
         if (c.alts.some((a) => a.type === 'Ref' && externas.has(a.id))) continue; // se cumple fuera del plan
+        // todas las alternativas posibles de la cláusula, para que la ruta crítica use la que permite empezar antes
+        node.clausulas.push({ refs: c.alts.filter((a) => a.type === 'Ref' && sel.has(a.id) && a.id !== id).map((a) => a.id), cred: c.alts.filter((a) => a.type === 'Creditos') });
         const pick = c.alts.find((a) => a.type === 'Ref' && sel.has(a.id) && a.id !== id);
         const cr = c.alts.find((a) => a.type === 'Creditos');
         if (pick) { if (!node.req.includes(pick.id)) { node.req.push(pick.id); if (c.alts.length === 1) node.unica.set(pick.id, pick); } }
@@ -301,21 +303,30 @@ item        → ID | 'libre' NUMERO`;
       // Un requisito de N créditos necesita al menos ceil(N/tope) semestres previos.
       const paridad = (c) => { for (const v of comps[c]) { const o = sym.get(v).node.oferta; if (o) return o.valor === 'par' ? 0 : 1; } return null; };
       const sube = (x, p) => (p === null || x % 2 === p ? x : x + 1), baja = (x, p) => (p === null || x % 2 === p ? x : x - 1);
-      const temprano = new Map(), tarde = new Map();
+      const temprano = new Map(), tarde = new Map(), enCurso = new Set();
+      // Una cláusula con alternativas ('A o B') se cumple con la que termina antes. Si una alternativa lleva de
+      // vuelta a la materia (ciclo por una alternativa no elegida), esa alternativa no sirve.
       const E = (c) => {
         if (temprano.has(c)) return temprano.get(c);
+        if (enCurso.has(c)) return Infinity;
+        enCurso.add(c);
         let x = 1;
         for (const v of comps[c]) {
           const n = g.get(v);
-          for (const r of n.req) x = Math.max(x, E(comp.get(r)) + 1);
+          for (const cl of n.clausulas) {
+            let mejor = Infinity;
+            for (const r of cl.refs) if (comp.get(r) !== c) mejor = Math.min(mejor, E(comp.get(r)) + 1);
+            for (const cr of cl.cred) mejor = Math.min(mejor, 1 + Math.ceil(cr.n / tope));
+            if (mejor < Infinity) x = Math.max(x, mejor);
+          }
           for (const r of n.co) if (comp.get(r) !== c) x = Math.max(x, E(comp.get(r)));
-          for (const cr of n.cred) x = Math.max(x, 1 + Math.ceil(cr.n / tope));
         }
+        enCurso.delete(c);
         x = sube(x, paridad(c)); temprano.set(c, x); return x;
       };
       comps.forEach((_, c) => { L = Math.max(L, E(c)); });
       const succ = comps.map(() => []);
-      for (const id of ids) { const n = g.get(id); for (const r of n.req) succ[comp.get(r)].push([comp.get(id), 1]); for (const r of n.co) if (comp.get(r) !== comp.get(id)) succ[comp.get(r)].push([comp.get(id), 0]); }
+      for (const id of ids) { const n = g.get(id); for (const cl of n.clausulas) if (cl.refs.length === 1 && !cl.cred.length) succ[comp.get(cl.refs[0])].push([comp.get(id), 1]); for (const r of n.co) if (comp.get(r) !== comp.get(id)) succ[comp.get(r)].push([comp.get(id), 0]); }
       const T = (c) => { // inicio más tardío sin atrasar el grado
         if (tarde.has(c)) return tarde.get(c);
         let x = L;
@@ -331,7 +342,8 @@ item        → ID | 'libre' NUMERO`;
       let cur = ids.filter((id) => g.get(id).nivel === L).sort((a, b) => g.get(b).altura - g.get(a).altura)[0];
       while (cur) {
         ruta.unshift(cur); const n = g.get(cur);
-        cur = n.req.slice().sort((a, b) => g.get(b).nivel - g.get(a).nivel || g.get(a).holgura - g.get(b).holgura)[0];
+        cur = n.clausulas.map((cl) => cl.refs.slice().sort((a, b) => g.get(a).nivel - g.get(b).nivel)[0]).filter(Boolean) // la alternativa que llega antes
+          .sort((a, b) => g.get(b).nivel - g.get(a).nivel || g.get(a).holgura - g.get(b).holgura)[0];
       }
     }
     return { g, cycles, imposibles, coFaltantes, mixtos, incompatibles, L, ruta };
@@ -678,6 +690,6 @@ item        → ID | 'libre' NUMERO`;
     return { tokens: lx.tokens, ast: ps.ast, sem, planes, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
   }
 
-  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, seleccionar, optimizarOptativas, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
+  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, seleccionar, optimizarOptativas, pendiente, aprobar, ofertaOk, clave, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Malla = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -62,6 +62,7 @@
       st.vistas = { ingenuo: mk('ingenuo'), optimizado: mk('optimizado') };
       R.planes.forEach((p, i) => { st.vistas['plan' + i] = p; });
       if (st.modo === 'optativas') calcularOptativas();
+      if (st.modo === 'exacto') calcularExacto();
       st.cota = Malla.lowerBound(s, s.tope);
       if (!st.vistas[st.modo]) st.modo = 'optimizado';
       if (st.pin && !vista().graph.has(st.pin)) st.pin = null;
@@ -77,6 +78,12 @@
   function calcularOptativas() {
     const s = st.R.sem, o = Malla.optimizarOptativas(s, s.tope);
     if (o) st.vistas.optativas = { semestres: o.semestres, graph: o.vista.graph, pseudo: s.pseudo, optim: o };
+  }
+  // Planificador exacto por ramificación y poda: también se calcula solo cuando se pide.
+  const PRESUPUESTO = 100000;
+  function calcularExacto() {
+    const s = st.R.sem, o = Exacto.planOptimo(Malla, s, s.tope, { presupuesto: PRESUPUESTO });
+    if (o && o.semestres) st.vistas.exacto = { semestres: o.semestres, graph: s.graph, pseudo: s.pseudo, exacto: o };
   }
   let deb = 0;
   code.addEventListener('input', () => { clearTimeout(deb); paintEditor(compilar(code.value)); deb = setTimeout(() => run(true), 200); });
@@ -360,8 +367,17 @@
       frase += !o.cambios.length ? ' La selección de optativas por defecto ya es la mejor que encuentra la búsqueda.'
         : ` Con otras optativas (${esc(que)})${n < nOpt ? ` baja a ${pl(n, 'semestre', 'semestres')}` : ' usa los mismos semestres'}${cr > 0 ? ` y ${pl(cr, 'crédito', 'créditos')} menos` : ''}${n === o.cota ? ', y alcanza la cota de esa selección: óptimo demostrado' : ''}.`;
     }
+    const X = V.exacto;
+    if (X) {
+      const x = X.exacto, n = X.semestres.length, nodos = x.pasos.reduce((a, p) => a + p.nodos, 0);
+      frase += x.estado === 'optimo'
+        ? (n < nOpt ? ` El planificador exacto encuentra un plan de ${pl(n, 'semestre', 'semestres')}, mejor que la heurística, y es óptimo.` : x.cotaDemostrada > st.cota ? ` El planificador exacto demuestra que ${pl(x.cotaDemostrada - 1, 'semestre no alcanza', 'semestres no alcanzan')}: el plan de ${n} es óptimo.` : '')
+        : ` El planificador exacto no terminó en ${PRESUPUESTO.toLocaleString('es')} nodos: el óptimo está entre ${x.cotaDemostrada} y ${n}.`;
+      X.sub = x.estado === 'optimo' ? `<span class="good">óptimo demostrado</span>, ${nodos.toLocaleString('es')} nodos, ${x.ms} ms` : `sin respuesta en ${nodos.toLocaleString('es')} nodos`;
+    }
     const subOpt = O ? (O.optim.cambios.length ? `${O.optim.evaluadas} selecciones evaluadas, ${O.optim.podadas} podadas por la cota` : 'la selección por defecto ya es la mejor') : 'clic para buscar la mejor selección';
     $('#cmp').innerHTML = fila('ingenuo', 'Ingenuo', 'orden de declaración', nIng) + fila('optimizado', 'Optimizado', 'prioriza la ruta crítica', nOpt)
+      + fila('exacto', 'Exacto', X ? X.sub : 'ramificación y poda: clic para demostrar el óptimo', X ? X.semestres.length : '?')
       + (s.grupos.length ? fila('optativas', 'Optativas optimizadas', subOpt, O ? O.semestres.length : '?') : '')
       + R.planes.map((p, i) => fila('plan' + i, esc(p.nombre), p.valido ? '<span class="good">escrito a mano, verificado</span>' : `<span class="bad">${pl(p.diags.filter((d) => d.sev === 'error').length, 'error', 'errores')} de verificación</span>`, p.semestres.length)).join('')
       + `<div class="cmp-row bound"><span class="name">Cota inferior<small>${s.grupos.length ? 'con las optativas por defecto' : 'ningún plan baja de aquí'}</small></span>${cells(st.cota)}<span class="n">${st.cota}</span></div>
@@ -372,9 +388,10 @@
   }
   view.addEventListener('click', (e) => {
     const m = e.target.closest('[data-modo]');
-    if (m && m.dataset.modo === 'optativas' && !st.vistas.optativas) {
+    const perezosas = { optativas: calcularOptativas, exacto: calcularExacto };
+    if (m && perezosas[m.dataset.modo] && !st.vistas[m.dataset.modo]) {
       m.querySelector('.n').textContent = '…'; m.querySelector('small').textContent = 'buscando…';
-      setTimeout(() => { calcularOptativas(); st.modo = 'optativas'; vPlan(true); }, 30); // deja pintar el aviso antes del cálculo
+      setTimeout(() => { perezosas[m.dataset.modo](); st.modo = st.vistas[m.dataset.modo] ? m.dataset.modo : 'optimizado'; vPlan(true); }, 30); // deja pintar el aviso antes del cálculo
       return;
     }
     if (m) { st.modo = m.dataset.modo; if (st.pin && !vista().graph.has(st.pin)) st.pin = null; vPlan(true); return; }
