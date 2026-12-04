@@ -1,5 +1,9 @@
 // Malla v2: compilador de pénsum. Núcleo sin dependencias (navegador y Node).
 // Fases: lex -> parse -> analyze -> plan / verifyPlan -> codegen
+// Referencias: Nystrom, Crafting Interpreters (léxico y parser a mano, recuperación de errores);
+//   Cooper y Torczon, Engineering a Compiler, cap. 12 (planificación por lista con ruta crítica);
+//   Tarjan (1972), componentes fuertemente conexas; Damerau (1964), sugerencias por distancia de edición.
+// Desarrollado con asistencia de Claude (Anthropic); ver REPORTE.md, sección 8.
 (function (root) {
   'use strict';
 

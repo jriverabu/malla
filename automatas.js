@@ -5,6 +5,9 @@
 // 4. El AFD se minimiza refinando particiones (algoritmo de Moore).
 // 5. El escáner recorre el texto con el AFD mínimo usando la regla del máximo bocado (maximal munch):
 //    el lexema más largo gana y, si dos reglas reconocen el mismo lexema, gana la de mayor prioridad.
+// Referencias: Aho, Lam, Sethi y Ullman, Compilers (2.ª ed.), §3.7 (Thompson y subconjuntos) y §3.9
+//   (minimización); Thompson (1968); Moore (1956).
+// Desarrollado con asistencia de Claude (Anthropic); ver REPORTE.md, sección 8.
 (function (root) {
   'use strict';
 

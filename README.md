@@ -2,7 +2,9 @@
 
 Proyecto final de Compiladores 2026-2, Universidad Nacional de Colombia.
 
-**Integrantes:** _nombre 1_, _nombre 2_
+**Integrantes:** Santiago Bejarano Ariza y Juan David Rivera
+
+**Reporte técnico:** [REPORTE.md](REPORTE.md)
 
 Malla es un lenguaje de dominio específico para describir un plan de estudios (materias, créditos, agrupaciones, optativas y prerrequisitos) y un compilador que lo analiza, lo verifica y lo convierte en un plan de semestres.
 
@@ -174,4 +176,5 @@ test_historia.js   pruebas de la historia académica y las equivalencias
 - Malla del plan de estudios estándar 2A74, Área Curricular de Ingeniería de Sistemas e Industrial.
 - Robert Nystrom, _Crafting Interpreters_: https://craftinginterpreters.com
 - A. V. Aho, M. S. Lam, R. Sethi y J. D. Ullman, _Compilers: Principles, Techniques, and Tools_, 2.ª ed., §4.4 (FIRST, FOLLOW, tablas LL(1) y recuperación en modo pánico) y §3.7 y §3.9 (construcción de Thompson, de subconjuntos y minimización de AFD).
-- **Herramientas de IA:** el diseño del lenguaje, el código del compilador y de la interfaz, y la transcripción del pénsum se desarrollaron con asistencia de Claude (Anthropic). _Describan aquí qué partes revisaron, modificaron o reescribieron._
+- **Herramientas de IA:** el diseño del lenguaje, el código del compilador y de la interfaz, la transcripción del pénsum, las extensiones y el reporte se desarrollaron con asistencia de Claude (Anthropic). La sección 8 del [reporte técnico](REPORTE.md) detalla qué hizo la herramienta y qué hizo cada integrante.
+- K. D. Cooper y L. Torczon, _Engineering a Compiler_, 2.ª ed., cap. 12 (planificación por lista); R. Tarjan (1972), componentes fuertemente conexas; K. Thompson (1968), de expresiones regulares a autómatas. Lista completa en el reporte.

@@ -14,6 +14,9 @@
 //     nunca empeora el plan, así que esos conjuntos sobran.
 //  5. Memoria: un mismo conjunto de aprobadas en el mismo semestre que ya fracasó no se vuelve a explorar.
 //  6. Simetría: los bloques de libre elección del mismo tamaño son intercambiables; se toman en orden.
+// Referencias: Land y Doig (1960), ramificación y poda; Graham (1969), planificación por lista;
+//   razonamiento energético como en la planificación con recursos acotados.
+// Desarrollado con asistencia de Claude (Anthropic); ver REPORTE.md, sección 8.
 (function (root) {
   'use strict';
 

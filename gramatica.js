@@ -4,6 +4,9 @@
 // 3. Si ninguna celda tiene dos producciones, la gramática es LL(1).
 // 4. Un parser genérico (pila + tabla) analiza los tokens del léxico, construye el árbol concreto
 //    y lo convierte al mismo árbol abstracto que produce el descenso recursivo de malla.js.
+// Referencias: Aho, Lam, Sethi y Ullman, Compilers (2.ª ed.), §4.4: FIRST, FOLLOW, tablas LL(1)
+//   y recuperación en modo pánico (§4.4.5).
+// Desarrollado con asistencia de Claude (Anthropic); ver REPORTE.md, sección 8.
 (function (root) {
   'use strict';
   const EPS = 'ε', FIN = '$';
