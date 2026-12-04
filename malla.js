@@ -153,7 +153,8 @@ item        → ID | 'libre' NUMERO`;
         try { const d = decl(permitidas, ctx); if (d) node.hijos.push(d); } catch (e) {
           if (!(e instanceof ParseError)) throw e;
           const b = p; sync();
-          if (p === b && peek().type !== 'LLAVE_DER' && peek().type !== 'EOF') p++;
+          // si el error fue la propia palabra que abre la declaración, se salta la declaración completa (evita errores en cascada)
+          if (p === b && peek().type !== 'LLAVE_DER' && peek().type !== 'EOF') { p++; sync(); }
         }
       }
       p++; delete node.tok;
@@ -197,7 +198,7 @@ item        → ID | 'libre' NUMERO`;
       try { const d = decl(TOP, null); if (d) (d.type === 'Plan' ? ast.planes : ast.cuerpo).push(d); } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         const b = p; sync();
-        if (p === b && peek().type !== 'EOF') p++; // garantiza avance
+        if (p === b && peek().type !== 'EOF') { p++; sync(); } // garantiza avance y salta la declaración no permitida
       }
     }
     return { ast, errors };
@@ -464,14 +465,14 @@ item        → ID | 'libre' NUMERO`;
     return out.join('\n');
   }
 
-  function compile(src) {
-    const lx = lex(src), ps = parse(lx.tokens), sem = analyze(ps.ast);
+  function compile(src, opciones) { // opciones.lex permite usar otro analizador léxico (el generado por autómatas)
+    const lx = (opciones && opciones.lex ? opciones.lex : lex)(src), ps = parse(lx.tokens), sem = analyze(ps.ast);
     const planes = ps.ast.planes.map((P, i) => verifyPlan(sem, P, i));
     const diags = [...lx.errors, ...ps.errors, ...sem.diags, ...planes.flatMap((p) => p.diags)].sort((a, b) => a.line - b.line || a.col - b.col);
     const errores = diags.filter((d) => d.sev === 'error' && d.fase !== 'plan').length; // los errores de un plan escrito a mano no bloquean el pénsum
     return { tokens: lx.tokens, ast: ps.ast, sem, planes, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
   }
 
-  const api = { lex, parse, analyze, plan, verifyPlan, lowerBound, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
+  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Malla = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -50,8 +50,12 @@
   });
 
   // ----- compilación -----
+  // El análisis léxico puede hacerlo el escáner escrito a mano o el generado por autómatas (pestaña Léxico).
+  const AUT = { gen: null, lex: null };
+  const automata = () => { if (!AUT.gen) { AUT.gen = Automatas.generar(); AUT.lex = Automatas.crearEscaner(Malla, AUT.gen); } return AUT; };
+  const compilar = (src) => (st.lexer === 'afd' ? Malla.compile(src, { lex: automata().lex }) : Malla.compile(src));
   function run(animate) {
-    const R = st.R = Malla.compile(code.value), s = R.sem;
+    const R = st.R = compilar(code.value), s = R.sem;
     st.vistas = null;
     if (R.ok) {
       const mk = (modo) => ({ semestres: Malla.plan(s, s.tope, modo), graph: s.graph, pseudo: s.pseudo });
@@ -69,7 +73,7 @@
     render(animate);
   }
   let deb = 0;
-  code.addEventListener('input', () => { clearTimeout(deb); paintEditor(Malla.compile(code.value)); deb = setTimeout(() => run(true), 200); });
+  code.addEventListener('input', () => { clearTimeout(deb); paintEditor(compilar(code.value)); deb = setTimeout(() => run(true), 200); });
 
   // ----- vistas -----
   function render(animate) {
@@ -82,14 +86,134 @@
   }
 
   function vLexico() {
+    const sub = st.subLex || 'tokens';
+    const seg = [['tokens', 'Tokens'], ['automatas', 'Expresiones regulares y autómatas']]
+      .map(([k, n]) => `<button type="button" data-sublex="${k}" aria-pressed="${sub === k}">${n}</button>`).join('');
+    view.innerHTML = `<div class="seg subnav">${seg}</div><div id="subview"></div>`;
+    (sub === 'tokens' ? vTokens : vAutomatas)();
+  }
+  function vTokens() {
     const R = st.R, toks = R.tokens.filter((t) => t.type !== 'EOF');
     const counts = {}; for (const t of toks) counts[t.type] = (counts[t.type] || 0) + 1;
     const byLine = new Map(); for (const t of toks) { if (!byLine.has(t.line)) byLine.set(t.line, []); byLine.get(t.line).push(t); }
     let rows = '';
     for (const [ln, ts] of byLine) rows += `<div class="ln">${ln}</div><div class="tks">${ts.map((t) => `<span class="tk ${TCLASS[t.type]}" title="${t.type}, línea ${t.line}, columna ${t.col}">${esc(code.value.slice(t.start, t.end))}</span>`).join('')}</div>`;
-    view.innerHTML = `<h2>${toks.length} tokens</h2><p class="lead">El analizador léxico recorre el texto una sola vez y lo corta en tokens. Descarta espacios, conserva la posición de cada token y marca los caracteres que no pertenecen al lenguaje.</p>
+    const otro = st.lexer === 'afd' ? Malla.lex(code.value) : automata().lex(code.value);
+    const iguales = Gramatica.canonico({ tokens: R.tokens, errors: R.diags.filter((d) => d.fase === 'léxico') }) === Gramatica.canonico({ tokens: otro.tokens, errors: otro.errors });
+    const lx = [['mano', 'Escrito a mano'], ['afd', 'Generado (AFD mínimo)']].map(([k, n]) => `<button type="button" data-lexer="${k}" aria-pressed="${(st.lexer || 'mano') === k}">${n}</button>`).join('');
+    $('#subview').innerHTML = `<h2>${toks.length} tokens</h2><p class="lead">${st.lexer === 'afd'
+      ? 'Este análisis lo hace el escáner generado: recorre el texto con el AFD mínimo que se obtiene de las expresiones regulares y aplica la regla del máximo bocado, como Flex.'
+      : 'El analizador léxico recorre el texto una sola vez y lo corta en tokens. Descarta espacios, conserva la posición de cada token y marca los caracteres que no pertenecen al lenguaje.'}</p>
+      <div class="code-bar"><span style="color:var(--muted);font-size:12px">Analizador léxico:</span><div class="seg">${lx}</div>
+      <span class="status ${iguales ? 'ok' : 'bad'}">${iguales ? 'Los dos producen los mismos tokens' : 'Los analizadores difieren'}</span></div>
       <div class="tok-legend">${Object.entries(counts).map(([k, v]) => `<span><span class="${TCLASS[k]}">■</span> ${k} ${v}</span>`).join('')}</div><div class="tok-lines">${rows}</div>`;
   }
+
+  // ----- autómatas -----
+  const descConj = (s) => {
+    const et = (chars) => { const cl = Automatas.clasesDe([{ neg: false, chars: new Set(chars) }]).clases.find((c) => !c.chars.includes(Automatas.OTRO)); return cl ? cl.etiqueta : ''; };
+    if (s.neg) return `[^${et([...s.chars])}]`;
+    return s.chars.size === 1 ? et([...s.chars]) : `[${et([...s.chars])}]`;
+  };
+  // Devuelve nodos y aristas del autómata elegido en un formato común para dibujarlo.
+  function grafoAutomata(A, etapa) {
+    const tok = (p) => (p === null || p === undefined ? null : A.reglas[p].token);
+    if (etapa === 'afn') {
+      const nodos = Array.from({ length: A.afn.n }, (_, i) => ({ id: i, nombre: String(i), acepta: tok(A.afn.acepta.get(i)), info: '' }));
+      const aristas = A.afn.trans.map((t) => ({ de: t.de, a: t.a, et: t.conj === null ? 'ε' : descConj(A.afn.conjuntos[t.conj]), eps: t.conj === null }));
+      return { nodos, aristas, inicio: A.afn.inicio };
+    }
+    const D = etapa === 'afd' ? A.afd : A.min, pref = etapa === 'afd' ? 'D' : 'q';
+    const nodos = D.estados.map((e, i) => ({ id: i, nombre: pref + i, acepta: tok(e.acepta), info: etapa === 'afd' ? `Estados del AFN: {${e.afn.join(', ')}}` : `Agrupa D${e.de.join(', D')}` }));
+    // una arista por par de estados; si cubre más de la mitad del alfabeto se escribe por complemento
+    const aristas = [], nc = A.clases.clases.length;
+    D.estados.forEach((e, i) => {
+      const por = new Map();
+      for (const [c, d] of e.mueve) { if (!por.has(d)) por.set(d, []); por.get(d).push(c); }
+      for (const [d, cs] of por) {
+        const faltan = A.clases.clases.filter((c) => !cs.includes(c.id)).map((c) => c.etiqueta);
+        const et = cs.length > nc / 2 && faltan.length ? '≠ ' + faltan.join(', ') : cs.map((c) => A.clases.clases[c].etiqueta).join(', ');
+        aristas.push({ de: i, a: d, et });
+      }
+    });
+    return { nodos, aristas, inicio: D.inicio };
+  }
+  function dibujar(G, resaltar) {
+    // capas por distancia desde el inicio (BFS); dentro de cada capa, orden de aparición
+    const capa = new Map([[G.inicio, 0]]), cola = [G.inicio], ady = new Map();
+    for (const e of G.aristas) { if (!ady.has(e.de)) ady.set(e.de, []); ady.get(e.de).push(e.a); }
+    while (cola.length) { const x = cola.shift(); for (const y of ady.get(x) || []) if (!capa.has(y)) { capa.set(y, capa.get(x) + 1); cola.push(y); } }
+    for (const n of G.nodos) if (!capa.has(n.id)) capa.set(n.id, 0);
+    const filas = new Map(), pos = new Map();
+    for (const n of G.nodos) { const c = capa.get(n.id); if (!filas.has(c)) filas.set(c, []); filas.get(c).push(n.id); }
+    const DX = 150, DY = 78, R = 17, alto = Math.max(...[...filas.values()].map((f) => f.length));
+    for (const [c, f] of filas) f.forEach((id, k) => pos.set(id, { x: 50 + c * DX, y: 40 + (k + (alto - f.length) / 2) * DY }));
+    const W = 100 + Math.max(...filas.keys()) * DX + 150, H = 40 + alto * DY + 10;
+    // aristas agrupadas por par de estados
+    const pares = new Map();
+    for (const e of G.aristas) { const k = e.de + '>' + e.a; if (!pares.has(k)) pares.set(k, { ...e, ets: [] }); pares.get(k).ets.push(e.et); }
+    const hi = resaltar || { estados: new Set(), aristas: new Set() };
+    let svgE = '', svgN = '';
+    for (const [k, e] of pares) {
+      const a = pos.get(e.de), b = pos.get(e.a), et = esc([...new Set(e.ets)].join(', ')), cls = `e${e.eps ? ' eps' : ''}${hi.aristas.has(k) ? ' hi' : ''}`;
+      if (e.de === e.a) {
+        svgE += `<path class="${cls}" d="M${a.x + R - 4} ${a.y - 9} C${a.x + 52} ${a.y - 34},${a.x + 52} ${a.y + 34},${a.x + R - 4} ${a.y + 9}" marker-end="url(#fl)"/><text class="lb" x="${a.x + R + 26}" y="${a.y - 20}">${et}</text>`;
+        continue;
+      }
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+      const x1 = a.x + ux * R, y1 = a.y + uy * R, x2 = b.x - ux * (R + 3), y2 = b.y - uy * (R + 3);
+      const curva = b.x <= a.x || pares.has(e.a + '>' + e.de) ? 28 : 0; // hacia atrás o con arista de vuelta: curva
+      const mx = (x1 + x2) / 2 - uy * curva, my = (y1 + y2) / 2 + ux * curva;
+      const t = 0.68, lx = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * mx + t * t * x2, ly = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * my + t * t * y2; // etiqueta cerca del destino
+      svgE += `<path class="${cls}" d="M${x1} ${y1} Q${mx} ${my} ${x2} ${y2}" marker-end="url(#fl)"/><text class="lb" x="${lx}" y="${ly - 5}" text-anchor="middle">${et}</text>`;
+    }
+    for (const n of G.nodos) {
+      const p = pos.get(n.id), cls = `st${n.acepta ? ' acc' : ''}${n.id === G.inicio ? ' ini' : ''}${hi.estados.has(n.id) ? ' hi' : ''}`;
+      svgN += `<g class="${cls}"><title>${esc(n.nombre + (n.acepta ? ' · acepta ' + n.acepta : '') + (n.info ? ' · ' + n.info : ''))}</title><circle cx="${p.x}" cy="${p.y}" r="${R}"/>${n.acepta ? `<circle class="in" cx="${p.x}" cy="${p.y}" r="${R - 4}"/>` : ''}<text class="n" x="${p.x}" y="${p.y + 4}" text-anchor="middle">${esc(n.nombre)}</text>${n.acepta ? `<text class="tk" x="${p.x}" y="${p.y + R + 13}" text-anchor="middle">${esc(n.acepta)}</text>` : ''}</g>`;
+    }
+    const ini = pos.get(G.inicio);
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Diagrama del autómata"><defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+      <path class="e" d="M${ini.x - 46} ${ini.y} L${ini.x - R - 3} ${ini.y}" marker-end="url(#fl)"/>${svgE}${svgN}</svg>`;
+  }
+  function vAutomatas() {
+    const base = automata().gen, regla = st.autRegla || 'todas', etapa = st.autEtapa || 'min';
+    const A = regla === 'todas' ? base : Automatas.generarUna(Automatas.REGLAS.find((r) => r.token === regla));
+    const palabra = st.autPalabra == null ? 'materia' : st.autPalabra;
+    const G = grafoAutomata(A, etapa);
+    // simulación sobre el AFD mínimo: se resalta el camino si la etapa visible es el AFD mínimo
+    const sim = Automatas.recorrer(A, palabra), hi = { estados: new Set([A.min.inicio]), aristas: new Set() };
+    if (etapa === 'min') for (const p of sim.pasos) if (p.a !== null) { hi.estados.add(p.a); hi.aristas.add(p.de + '>' + p.a); }
+    const reglas = base.reglas.map((r, i) => `<tr><td class="num">${i + 1}</td><td><code>${r.token}</code></td><td><code>${esc(r.regex)}</code></td><td class="num">${base.afn.porRegla[i].estados}</td><td>${r.ignorar ? 'se descarta' : r.error ? 'error L001' : r.token === 'PALABRA' ? 'RESERVADA o ID según la tabla de reservadas' : 'token'}</td></tr>`).join('');
+    const opcR = ['todas', ...Automatas.REGLAS.map((r) => r.token)].map((t) => `<option value="${t}"${t === regla ? ' selected' : ''}>${t === 'todas' ? 'Todas las reglas (el léxico completo)' : t}</option>`).join('');
+    const et = [['afn', `AFN (${A.afn.n})`], ['afd', `AFD (${A.afd.estados.length})`], ['min', `AFD mínimo (${A.min.estados.length})`]].map(([k, n]) => `<button type="button" data-etapa="${k}" aria-pressed="${etapa === k}">${n}</button>`).join('');
+    const clases = A.clases.clases.map((c) => `<tr><td class="num">${c.id}</td><td><code>${esc(c.etiqueta)}</code></td><td>${c.chars.includes(Automatas.OTRO) ? 'cualquier carácter que no aparece en las expresiones' : esc(c.chars.length > 40 ? c.chars.slice(0, 40).join('') + '…' : c.chars.map((x) => ({ '\n': '\\n', '\t': '\\t', '\r': '\\r', ' ': '␣' }[x] || x)).join(' '))}</td></tr>`).join('');
+    const D = etapa === 'afd' ? A.afd : A.min, pref = etapa === 'afd' ? 'D' : 'q';
+    const tablaT = etapa === 'afn' ? '' : `<h3>Tabla de transiciones</h3><div class="tbl-wrap alto"><table class="ll"><thead><tr><th>Estado</th>${A.clases.clases.map((c) => `<th>${esc(c.etiqueta)}</th>`).join('')}<th>Acepta</th></tr></thead><tbody>${D.estados.map((e, i) => `<tr><td>${i === D.inicio ? '→ ' : ''}${pref}${i}</td>${A.clases.clases.map((c) => `<td class="c">${e.mueve.has(c.id) ? pref + e.mueve.get(c.id) : ''}</td>`).join('')}<td>${e.acepta === null ? '' : A.reglas[e.acepta].token}</td></tr>`).join('')}</tbody></table></div>`;
+    const pasos = sim.pasos.map((p) => `q${p.de} —${esc(p.clase)}→ ${p.a === null ? '<span class="no">sin transición</span>' : 'q' + p.a}`).join(' · ');
+    const veredicto = !palabra ? '' : sim.ultimo ? `Máximo bocado: <b>${esc(palabra.slice(0, sim.ultimo.hasta))}</b> → <b>${sim.ultimo.token}</b>${sim.ultimo.hasta < palabra.length ? ` (quedan «${esc(palabra.slice(sim.ultimo.hasta))}» para el siguiente token)` : ''}` : '<span class="no">Ningún prefijo se reconoce: error léxico L002</span>';
+    $('#subview').innerHTML = `<h2>Expresiones regulares y autómatas</h2><p class="lead">El léxico también se genera como en Flex: cada token es una expresión regular; la construcción de Thompson da un AFN, la de subconjuntos lo vuelve AFD y la minimización por particiones deja el AFD mínimo. Los caracteres se agrupan en clases equivalentes para que el alfabeto sea pequeño.</p>
+      <div class="checks">
+        <div class="check pass"><span class="dot">${base.afn.n}</span><div>AFN de Thompson<small>${base.afn.trans.filter((t) => t.conj === null).length} transiciones ε</small></div></div>
+        <div class="check pass"><span class="dot">${base.afd.estados.length}</span><div>AFD por subconjuntos<small>cerradura-ε y mover sobre ${base.clases.clases.length} clases</small></div></div>
+        <div class="check pass"><span class="dot">${base.min.estados.length}</span><div>AFD mínimo<small>partición inicial de ${base.min.rondas[0]} grupos, ${base.min.rondas.length - 1} ${base.min.rondas.length - 1 === 1 ? 'ronda' : 'rondas'} de refinamiento</small></div></div>
+      </div>
+      <h3>Reglas, en orden de prioridad</h3><div class="tbl-wrap"><table class="ll"><thead><tr><th class="num">#</th><th>Token</th><th>Expresión regular</th><th class="num">Estados AFN</th><th>Acción</th></tr></thead><tbody>${reglas}</tbody></table></div>
+      <h3>Diagrama</h3>
+      <div class="aut-bar"><label for="aut-r">Autómata</label><select id="aut-r">${opcR}</select><div class="seg">${et}</div></div>
+      <div class="sim"><label for="aut-w" style="color:var(--muted);font-size:12px">Probar una palabra</label><input id="aut-w" value="${esc(palabra)}" spellcheck="false" autocomplete="off"></div>
+      <div class="sim-out">${veredicto}${pasos ? `<br><small style="color:var(--muted)">${pasos}</small>` : ''}${etapa !== 'min' ? '<br><small style="color:var(--muted)">El camino se resalta en la vista del AFD mínimo.</small>' : ''}</div>
+      <div class="aut-svg">${dibujar(G, hi)}</div>
+      ${tablaT}
+      <h3>Clases de caracteres</h3><div class="tbl-wrap"><table class="ll"><thead><tr><th class="num">#</th><th>Clase</th><th>Caracteres</th></tr></thead><tbody>${clases}</tbody></table></div>`;
+    $('#aut-r').addEventListener('change', (e) => { st.autRegla = e.target.value; vAutomatas(); });
+    const w = $('#aut-w');
+    w.addEventListener('input', () => { st.autPalabra = w.value; const pos = w.selectionStart; vAutomatas(); const n = $('#aut-w'); n.focus(); n.setSelectionRange(pos, pos); });
+  }
+  view.addEventListener('click', (e) => {
+    const s = e.target.closest('[data-sublex]'); if (s) { st.subLex = s.dataset.sublex; vLexico(); return; }
+    const l = e.target.closest('[data-lexer]'); if (l) { st.lexer = l.dataset.lexer; run(false); return; }
+    const t = e.target.closest('[data-etapa]'); if (t) { st.autEtapa = t.dataset.etapa; vAutomatas(); }
+  });
 
   const OCULTOS = new Set(['type', 'hijos', 'items', 'alts', 'refs', 'requiere', 'line', 'col', 'start', 'end', 'crTok', 'ok', 'tok']);
   function astNode(n) {
@@ -103,12 +227,83 @@
     if (!kids.length) return `<div class="leaf">${head}</div>`;
     return `<details${n.type === 'Programa' || n.type === 'Componente' ? ' open' : ''}><summary>${head} <em>(${kids.length})</em></summary>${kids.map(astNode).join('')}</details>`;
   }
+  // ----- sintaxis: árbol, gramática LL(1) y traza -----
+  const GRAM = { texto: null, cache: null, oficial: null };
+  const oficial = () => GRAM.oficial || (GRAM.oficial = Gramatica.analizar(Malla.GRAMATICA));
+  const VARIANTES = {
+    original: () => Malla.GRAMATICA,
+    izquierda: () => Malla.GRAMATICA.replace(/^requisitos .*$/m, "requisitos  → requisitos ',' clausula | clausula"),
+    coma: () => Malla.GRAMATICA.replace(/^semestre .*$/m, "semestre    → 'semestre' item (',' item)* ','?"),
+  };
   function vSintaxis() {
+    const sub = st.sub || 'ast';
+    const seg = [['ast', 'Árbol sintáctico'], ['gramatica', 'Gramática y tabla LL(1)'], ['traza', 'Parser LL(1) paso a paso']]
+      .map(([k, n]) => `<button type="button" data-sub="${k}" aria-pressed="${sub === k}">${n}</button>`).join('');
+    view.innerHTML = `<div class="seg subnav">${seg}</div><div id="subview"></div>`;
+    ({ ast: vArbol, gramatica: vGramatica, traza: vTraza })[sub]();
+  }
+  function vArbol() {
     const a = st.R.ast;
-    view.innerHTML = `<h2>Árbol de sintaxis abstracta</h2><p class="lead">Un parser de descenso recursivo construye el árbol. Ante un error entra en modo pánico, salta hasta la siguiente declaración y sigue, así reporta varios errores en una sola pasada.</p>
+    $('#subview').innerHTML = `<h2>Árbol de sintaxis abstracta</h2><p class="lead">Un parser de descenso recursivo construye el árbol: una función por regla de la gramática, que decide con un solo token de anticipación. Ante un error entra en modo pánico, salta hasta la siguiente declaración y sigue, así reporta varios errores en una sola pasada.</p>
       <pre class="codeout" style="margin-bottom:14px">${esc(Malla.GRAMATICA)}</pre>
       <div class="ast">${astNode({ type: 'Programa', hijos: [a.carrera, a.exige, a.tope, a.minimo, ...a.cuerpo, ...a.planes].filter(Boolean) })}</div>`;
   }
+  const conj = (s) => [...s].join(' ');
+  function vGramatica() {
+    if (GRAM.texto == null) GRAM.texto = Malla.GRAMATICA;
+    if (!GRAM.cache || GRAM.cache.texto !== GRAM.texto) GRAM.cache = { texto: GRAM.texto, g: Gramatica.analizar(GRAM.texto) };
+    const g = GRAM.cache.g, editada = GRAM.texto !== Malla.GRAMATICA;
+    const noAux = g.noTerminales.filter((n) => !g.aux.has(n)).length;
+    const estado = `<div class="ll-ok ${g.esLL1 ? 'si' : 'no'}"><div class="n">${g.esLL1 ? 'LL(1)' : g.conflictos.length ? pl(g.conflictos.length, 'conflicto', 'conflictos') : 'Error'}</div>
+      <div>${g.esLL1 ? 'Ninguna celda de la tabla tiene dos producciones: con un solo token siempre se sabe qué regla aplicar, sin retroceder.' : g.conflictos.length ? 'Hay celdas con más de una producción: un parser LL(1) no sabría cuál aplicar.' : 'La gramática tiene errores.'}
+      <small>${g.reglas.length} reglas EBNF → ${g.prods.length} producciones BNF · ${noAux} no terminales + ${g.noTerminales.length - noAux} auxiliares · ${g.terminales.length - 1} terminales · punto fijo: ${g.iteraciones.first} pasadas para FIRST, ${g.iteraciones.follow} para FOLLOW</small></div></div>`;
+    const errores = g.errores.map((e) => `<div class="conflict">${e.linea ? 'Línea ' + e.linea + ': ' : ''}${esc(e.msg)}</div>`).join('');
+    const conflictos = g.conflictos.map((c) => `<div class="conflict"><b>M[${esc(c.A)}, ${esc(c.a)}]</b> · ${c.tipo}<br>${c.prods.map((p) => '(' + p.id + ') ' + esc(Gramatica.textoProd(p))).join('<br>')}</div>`).join('')
+      + (g.recursionIzquierda.length ? `<p class="lead">Recursión por la izquierda en <code>${esc(g.recursionIzquierda.join(', '))}</code>: un parser LL no puede manejarla (Bison, que es LALR, sí). Se elimina reescribiendo la regla con repetición: <code>A → β (α)*</code>.</p>` : '');
+    const bnf = g.prods.map((p) => `<tr class="${g.aux.has(p.lhs) ? 'aux' : ''}"><td class="num">${p.id}</td><td>${esc(Gramatica.textoProd(p))}</td><td>${g.aux.has(p.lhs) ? esc(g.aux.get(p.lhs)) : ''}</td></tr>`).join('');
+    const ff = g.noTerminales.map((n) => `<tr class="${g.aux.has(n) ? 'aux' : ''}"><td>${esc(n)}</td><td>${g.anulable.has(n) ? 'sí' : ''}</td><td>${esc(conj(g.FIRST.get(n)))}</td><td>${esc(conj(g.FOLLOW.get(n)))}</td></tr>`).join('');
+    const T = g.terminales;
+    const tabla = `<thead><tr><th></th>${T.map((t) => `<th class="rot">${esc(t)}</th>`).join('')}</tr></thead><tbody>` + g.noTerminales.map((n) => {
+      const fila = g.tabla.get(n);
+      return `<tr class="${g.aux.has(n) ? 'aux' : ''}"><td>${esc(n)}</td>${T.map((t) => {
+        const ps = fila.get(t);
+        if (!ps) return '<td class="c"></td>';
+        const tip = ps.map((p) => Gramatica.textoProd(p)).join('  |  ');
+        return `<td class="c${ps.length > 1 ? ' conf' : ''}" title="${esc(tip)}">${ps.length > 1 ? ps.map((p) => p.id).join('/') : `<b>${ps[0].id}</b>`}</td>`;
+      }).join('')}</tr>`;
+    }).join('') + '</tbody>';
+    $('#subview').innerHTML = `<h2>Gramática y tabla LL(1)</h2><p class="lead">El compilador lee su propia gramática EBNF, la pasa a BNF (cada <code>*</code>, <code>?</code> o grupo crea un no terminal auxiliar), calcula los conjuntos FIRST y FOLLOW por punto fijo y llena la tabla: M[A, a] recibe A → α si a ∈ FIRST(α), o si α es anulable y a ∈ FOLLOW(A). Edita la gramática para ver cómo cambia.</p>
+      ${estado}${errores}${conflictos}
+      <textarea class="gram-edit" id="gram" spellcheck="false" aria-label="Gramática EBNF">${esc(GRAM.texto)}</textarea>
+      <div class="gram-bar"><button class="btn" type="button" data-var="original"${editada ? '' : ' disabled'}>Gramática de Malla</button><button class="btn" type="button" data-var="izquierda">Ejemplo: recursión por la izquierda</button><button class="btn" type="button" data-var="coma">Ejemplo: coma final opcional</button><span>Terminales: 'palabra' o MAYÚSCULAS · no terminales: minúsculas</span></div>
+      <h3>Tabla LL(1)</h3><p class="lead">Cada celda indica el número de la producción que se aplica. Pasa el cursor para verla completa. En rojo, las celdas en conflicto.</p>
+      <div class="tbl-wrap alto"><table class="ll">${tabla}</table></div>
+      <h3>Anulables, FIRST y FOLLOW</h3><div class="tbl-wrap alto"><table class="ll"><thead><tr><th>No terminal</th><th>Anulable</th><th>FIRST</th><th>FOLLOW</th></tr></thead><tbody>${ff}</tbody></table></div>
+      <h3>Producciones en BNF</h3><div class="tbl-wrap alto"><table class="ll"><thead><tr><th class="num">#</th><th>Producción</th><th>Viene de</th></tr></thead><tbody>${bnf}</tbody></table></div>`;
+    const ta = $('#gram');
+    ta.addEventListener('input', () => {
+      clearTimeout(GRAM.deb);
+      GRAM.deb = setTimeout(() => { GRAM.texto = ta.value; const pos = ta.selectionStart; vGramatica(); const n = $('#gram'); n.focus(); n.setSelectionRange(pos, pos); }, 350);
+    });
+  }
+  function vTraza() {
+    const g = oficial(), lx = st.R.tokens, r = Gramatica.parseLL1(lx, g, { maxTraza: 3000 }), rd = st.R.ast;
+    const igual = r.ok && !st.R.diags.some((d) => d.fase === 'sintaxis') && Gramatica.canonico(Gramatica.construirAST(r.arbol, g)) === Gramatica.canonico(rd);
+    const MAX = 600, filas = r.traza.slice(0, MAX).map((x, i) => `<tr class="${x.tipo}"><td class="num">${i + 1}</td><td class="pila" title="${esc(x.pila)}">${esc(x.pila)}</td><td class="ent" title="${esc(x.entrada)}">${esc(x.entrada)}</td><td class="acc">${esc(x.accion)}</td></tr>`).join('');
+    const errs = r.errores.map((e) => `<div class="conflict">${e.line}:${e.col} ${esc(e.msg)}</div>`).join('');
+    $('#subview').innerHTML = `<h2>Parser LL(1) dirigido por tabla</h2><p class="lead">Un segundo parser, genérico: no tiene código para cada regla, solo una pila y la tabla LL(1). Si en la cima hay un terminal igual al token, lo empareja; si hay un no terminal A, consulta M[A, token] y lo reemplaza por la producción. Ante un error usa modo pánico con FOLLOW. El árbol que produce se compara con el del descenso recursivo.</p>
+      <div class="checks">
+        <div class="check ${r.ok ? 'pass' : 'fail'}"><span class="dot">${r.ok ? 'ok' : r.errores.length}</span><div>${r.ok ? 'Programa aceptado' : 'Errores de sintaxis'}<small>${r.pasos} pasos de la pila</small></div></div>
+        <div class="check ${igual ? 'pass' : 'warn'}"><span class="dot">${igual ? '=' : '≠'}</span><div>${igual ? 'Mismo árbol' : 'Sin comparación'}<small>${igual ? 'Idéntico al del descenso recursivo, posiciones incluidas' : 'Solo se comparan programas sin errores de sintaxis'}</small></div></div>
+        <div class="check pass"><span class="dot">${r.traza.filter((x) => x.tipo === 'expandir').length}</span><div>Expansiones<small>${r.traza.filter((x) => x.tipo === 'emparejar').length} tokens emparejados</small></div></div>
+      </div>${errs}
+      <div class="tbl-wrap alto"><table class="traza"><thead><tr><th class="num">#</th><th>Pila (cima a la izquierda)</th><th>Entrada</th><th>Acción</th></tr></thead><tbody>${filas}</tbody></table></div>
+      ${r.traza.length > MAX ? `<p class="lead">Se muestran los primeros ${MAX} de ${r.traza.length} pasos. Usa el ejemplo «mini» para verla completa.</p>` : ''}`;
+  }
+  view.addEventListener('click', (e) => {
+    const s = e.target.closest('[data-sub]'); if (s) { st.sub = s.dataset.sub; vSintaxis(); return; }
+    const v = e.target.closest('[data-var]'); if (v) { GRAM.texto = VARIANTES[v.dataset.var](); vGramatica(); }
+  });
 
   function vSemantica() {
     const R = st.R, s = R.sem, has = (...codes) => R.diags.filter((d) => codes.includes(d.code)).length;
