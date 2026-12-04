@@ -103,12 +103,83 @@
     if (!kids.length) return `<div class="leaf">${head}</div>`;
     return `<details${n.type === 'Programa' || n.type === 'Componente' ? ' open' : ''}><summary>${head} <em>(${kids.length})</em></summary>${kids.map(astNode).join('')}</details>`;
   }
+  // ----- sintaxis: árbol, gramática LL(1) y traza -----
+  const GRAM = { texto: null, cache: null, oficial: null };
+  const oficial = () => GRAM.oficial || (GRAM.oficial = Gramatica.analizar(Malla.GRAMATICA));
+  const VARIANTES = {
+    original: () => Malla.GRAMATICA,
+    izquierda: () => Malla.GRAMATICA.replace(/^requisitos .*$/m, "requisitos  → requisitos ',' clausula | clausula"),
+    coma: () => Malla.GRAMATICA.replace(/^semestre .*$/m, "semestre    → 'semestre' item (',' item)* ','?"),
+  };
   function vSintaxis() {
+    const sub = st.sub || 'ast';
+    const seg = [['ast', 'Árbol sintáctico'], ['gramatica', 'Gramática y tabla LL(1)'], ['traza', 'Parser LL(1) paso a paso']]
+      .map(([k, n]) => `<button type="button" data-sub="${k}" aria-pressed="${sub === k}">${n}</button>`).join('');
+    view.innerHTML = `<div class="seg subnav">${seg}</div><div id="subview"></div>`;
+    ({ ast: vArbol, gramatica: vGramatica, traza: vTraza })[sub]();
+  }
+  function vArbol() {
     const a = st.R.ast;
-    view.innerHTML = `<h2>Árbol de sintaxis abstracta</h2><p class="lead">Un parser de descenso recursivo construye el árbol. Ante un error entra en modo pánico, salta hasta la siguiente declaración y sigue, así reporta varios errores en una sola pasada.</p>
+    $('#subview').innerHTML = `<h2>Árbol de sintaxis abstracta</h2><p class="lead">Un parser de descenso recursivo construye el árbol: una función por regla de la gramática, que decide con un solo token de anticipación. Ante un error entra en modo pánico, salta hasta la siguiente declaración y sigue, así reporta varios errores en una sola pasada.</p>
       <pre class="codeout" style="margin-bottom:14px">${esc(Malla.GRAMATICA)}</pre>
       <div class="ast">${astNode({ type: 'Programa', hijos: [a.carrera, a.exige, a.tope, a.minimo, ...a.cuerpo, ...a.planes].filter(Boolean) })}</div>`;
   }
+  const conj = (s) => [...s].join(' ');
+  function vGramatica() {
+    if (GRAM.texto == null) GRAM.texto = Malla.GRAMATICA;
+    if (!GRAM.cache || GRAM.cache.texto !== GRAM.texto) GRAM.cache = { texto: GRAM.texto, g: Gramatica.analizar(GRAM.texto) };
+    const g = GRAM.cache.g, editada = GRAM.texto !== Malla.GRAMATICA;
+    const noAux = g.noTerminales.filter((n) => !g.aux.has(n)).length;
+    const estado = `<div class="ll-ok ${g.esLL1 ? 'si' : 'no'}"><div class="n">${g.esLL1 ? 'LL(1)' : g.conflictos.length ? pl(g.conflictos.length, 'conflicto', 'conflictos') : 'Error'}</div>
+      <div>${g.esLL1 ? 'Ninguna celda de la tabla tiene dos producciones: con un solo token siempre se sabe qué regla aplicar, sin retroceder.' : g.conflictos.length ? 'Hay celdas con más de una producción: un parser LL(1) no sabría cuál aplicar.' : 'La gramática tiene errores.'}
+      <small>${g.reglas.length} reglas EBNF → ${g.prods.length} producciones BNF · ${noAux} no terminales + ${g.noTerminales.length - noAux} auxiliares · ${g.terminales.length - 1} terminales · punto fijo: ${g.iteraciones.first} pasadas para FIRST, ${g.iteraciones.follow} para FOLLOW</small></div></div>`;
+    const errores = g.errores.map((e) => `<div class="conflict">${e.linea ? 'Línea ' + e.linea + ': ' : ''}${esc(e.msg)}</div>`).join('');
+    const conflictos = g.conflictos.map((c) => `<div class="conflict"><b>M[${esc(c.A)}, ${esc(c.a)}]</b> · ${c.tipo}<br>${c.prods.map((p) => '(' + p.id + ') ' + esc(Gramatica.textoProd(p))).join('<br>')}</div>`).join('')
+      + (g.recursionIzquierda.length ? `<p class="lead">Recursión por la izquierda en <code>${esc(g.recursionIzquierda.join(', '))}</code>: un parser LL no puede manejarla (Bison, que es LALR, sí). Se elimina reescribiendo la regla con repetición: <code>A → β (α)*</code>.</p>` : '');
+    const bnf = g.prods.map((p) => `<tr class="${g.aux.has(p.lhs) ? 'aux' : ''}"><td class="num">${p.id}</td><td>${esc(Gramatica.textoProd(p))}</td><td>${g.aux.has(p.lhs) ? esc(g.aux.get(p.lhs)) : ''}</td></tr>`).join('');
+    const ff = g.noTerminales.map((n) => `<tr class="${g.aux.has(n) ? 'aux' : ''}"><td>${esc(n)}</td><td>${g.anulable.has(n) ? 'sí' : ''}</td><td>${esc(conj(g.FIRST.get(n)))}</td><td>${esc(conj(g.FOLLOW.get(n)))}</td></tr>`).join('');
+    const T = g.terminales;
+    const tabla = `<thead><tr><th></th>${T.map((t) => `<th class="rot">${esc(t)}</th>`).join('')}</tr></thead><tbody>` + g.noTerminales.map((n) => {
+      const fila = g.tabla.get(n);
+      return `<tr class="${g.aux.has(n) ? 'aux' : ''}"><td>${esc(n)}</td>${T.map((t) => {
+        const ps = fila.get(t);
+        if (!ps) return '<td class="c"></td>';
+        const tip = ps.map((p) => Gramatica.textoProd(p)).join('  |  ');
+        return `<td class="c${ps.length > 1 ? ' conf' : ''}" title="${esc(tip)}">${ps.length > 1 ? ps.map((p) => p.id).join('/') : `<b>${ps[0].id}</b>`}</td>`;
+      }).join('')}</tr>`;
+    }).join('') + '</tbody>';
+    $('#subview').innerHTML = `<h2>Gramática y tabla LL(1)</h2><p class="lead">El compilador lee su propia gramática EBNF, la pasa a BNF (cada <code>*</code>, <code>?</code> o grupo crea un no terminal auxiliar), calcula los conjuntos FIRST y FOLLOW por punto fijo y llena la tabla: M[A, a] recibe A → α si a ∈ FIRST(α), o si α es anulable y a ∈ FOLLOW(A). Edita la gramática para ver cómo cambia.</p>
+      ${estado}${errores}${conflictos}
+      <textarea class="gram-edit" id="gram" spellcheck="false" aria-label="Gramática EBNF">${esc(GRAM.texto)}</textarea>
+      <div class="gram-bar"><button class="btn" type="button" data-var="original"${editada ? '' : ' disabled'}>Gramática de Malla</button><button class="btn" type="button" data-var="izquierda">Ejemplo: recursión por la izquierda</button><button class="btn" type="button" data-var="coma">Ejemplo: coma final opcional</button><span>Terminales: 'palabra' o MAYÚSCULAS · no terminales: minúsculas</span></div>
+      <h3>Tabla LL(1)</h3><p class="lead">Cada celda indica el número de la producción que se aplica. Pasa el cursor para verla completa. En rojo, las celdas en conflicto.</p>
+      <div class="tbl-wrap alto"><table class="ll">${tabla}</table></div>
+      <h3>Anulables, FIRST y FOLLOW</h3><div class="tbl-wrap alto"><table class="ll"><thead><tr><th>No terminal</th><th>Anulable</th><th>FIRST</th><th>FOLLOW</th></tr></thead><tbody>${ff}</tbody></table></div>
+      <h3>Producciones en BNF</h3><div class="tbl-wrap alto"><table class="ll"><thead><tr><th class="num">#</th><th>Producción</th><th>Viene de</th></tr></thead><tbody>${bnf}</tbody></table></div>`;
+    const ta = $('#gram');
+    ta.addEventListener('input', () => {
+      clearTimeout(GRAM.deb);
+      GRAM.deb = setTimeout(() => { GRAM.texto = ta.value; const pos = ta.selectionStart; vGramatica(); const n = $('#gram'); n.focus(); n.setSelectionRange(pos, pos); }, 350);
+    });
+  }
+  function vTraza() {
+    const g = oficial(), lx = st.R.tokens, r = Gramatica.parseLL1(lx, g, { maxTraza: 3000 }), rd = st.R.ast;
+    const igual = r.ok && !st.R.diags.some((d) => d.fase === 'sintaxis') && Gramatica.canonico(Gramatica.construirAST(r.arbol, g)) === Gramatica.canonico(rd);
+    const MAX = 600, filas = r.traza.slice(0, MAX).map((x, i) => `<tr class="${x.tipo}"><td class="num">${i + 1}</td><td class="pila" title="${esc(x.pila)}">${esc(x.pila)}</td><td class="ent" title="${esc(x.entrada)}">${esc(x.entrada)}</td><td class="acc">${esc(x.accion)}</td></tr>`).join('');
+    const errs = r.errores.map((e) => `<div class="conflict">${e.line}:${e.col} ${esc(e.msg)}</div>`).join('');
+    $('#subview').innerHTML = `<h2>Parser LL(1) dirigido por tabla</h2><p class="lead">Un segundo parser, genérico: no tiene código para cada regla, solo una pila y la tabla LL(1). Si en la cima hay un terminal igual al token, lo empareja; si hay un no terminal A, consulta M[A, token] y lo reemplaza por la producción. Ante un error usa modo pánico con FOLLOW. El árbol que produce se compara con el del descenso recursivo.</p>
+      <div class="checks">
+        <div class="check ${r.ok ? 'pass' : 'fail'}"><span class="dot">${r.ok ? 'ok' : r.errores.length}</span><div>${r.ok ? 'Programa aceptado' : 'Errores de sintaxis'}<small>${r.pasos} pasos de la pila</small></div></div>
+        <div class="check ${igual ? 'pass' : 'warn'}"><span class="dot">${igual ? '=' : '≠'}</span><div>${igual ? 'Mismo árbol' : 'Sin comparación'}<small>${igual ? 'Idéntico al del descenso recursivo, posiciones incluidas' : 'Solo se comparan programas sin errores de sintaxis'}</small></div></div>
+        <div class="check pass"><span class="dot">${r.traza.filter((x) => x.tipo === 'expandir').length}</span><div>Expansiones<small>${r.traza.filter((x) => x.tipo === 'emparejar').length} tokens emparejados</small></div></div>
+      </div>${errs}
+      <div class="tbl-wrap alto"><table class="traza"><thead><tr><th class="num">#</th><th>Pila (cima a la izquierda)</th><th>Entrada</th><th>Acción</th></tr></thead><tbody>${filas}</tbody></table></div>
+      ${r.traza.length > MAX ? `<p class="lead">Se muestran los primeros ${MAX} de ${r.traza.length} pasos. Usa el ejemplo «mini» para verla completa.</p>` : ''}`;
+  }
+  view.addEventListener('click', (e) => {
+    const s = e.target.closest('[data-sub]'); if (s) { st.sub = s.dataset.sub; vSintaxis(); return; }
+    const v = e.target.closest('[data-var]'); if (v) { GRAM.texto = VARIANTES[v.dataset.var](); vGramatica(); }
+  });
 
   function vSemantica() {
     const R = st.R, s = R.sem, has = (...codes) => R.diags.filter((d) => codes.includes(d.code)).length;
