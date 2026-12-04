@@ -330,6 +330,7 @@ prueba('Texto con una sección por semestre', () => {
 require('./test_gramatica.js')({ fase, prueba, assert, M, E, G });
 require('./test_automatas.js')({ fase, prueba, assert, M, E, G, A });
 require('./test_exacto.js')({ fase, prueba, assert, M, E, X, planCorrecto });
+require('./test_historia.js')({ fase, prueba, assert, M, E, X });
 
 // ---------- resumen ----------
 const fases = [...new Set(resultados.map((r) => r.fase))];

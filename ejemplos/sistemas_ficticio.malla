@@ -60,3 +60,26 @@ area "Electivas" {
     materia BD2   "Bases de Datos Avanzadas" 3 creditos requiere BD
   }
 }
+
+# Equivalencias con el plan anterior: las materias de la izquierda (que ya no existen)
+# cuentan como las de la derecha.
+equivale CAL1 a CALC1
+equivale CAL2 a CALC2
+equivale ALGEBRA a ALIN
+equivale FISICA a FIS1, LABF
+equivale PROG1, PROG2 a PROG, POO
+
+# Historia académica de una estudiante que viene del plan anterior. Las notas van de 0.0 a 5.0.
+historia "Ana Gómez" {
+  semestres 3
+  aprobada CAL1 4.0
+  aprobada CAL2 3.6
+  aprobada ALGEBRA 4.3
+  aprobada FISICA 3.8
+  aprobada PROG1 4.5
+  aprobada PROG2 4.1
+  aprobada INTRO 4.8
+  aprobada DISC1 3.9
+  aprobada EDA 3.4
+  aprobada WEB 4.6
+}

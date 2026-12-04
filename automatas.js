@@ -15,6 +15,7 @@
     { token: 'CADENA', regex: '"[^"\\n]*"' },
     { token: 'CADENA_ABIERTA', regex: '"[^"\\n]*', error: true }, // cadena sin cerrar: L001
     { token: 'NUMERO', regex: '[0-9]+' },
+    { token: 'DECIMAL', regex: '[0-9]+\\.[0-9]+' }, // notas de la historia académica
     { token: 'PALABRA', regex: '[A-Za-zÁÉÍÓÚÑáéíóúñ_][A-Za-z0-9ÁÉÍÓÚÑáéíóúñ_]*' },
     { token: 'LLAVE_IZQ', regex: '\\{' },
     { token: 'LLAVE_DER', regex: '\\}' },
@@ -238,7 +239,7 @@
         else if (regla.token === 'CADENA_ABIERTA') {
           push('ERROR', lexema);
           errors.push({ sev: 'error', code: 'L001', fase: 'léxico', msg: 'Cadena sin cerrar', hint: 'Agrega la comilla de cierre " antes del fin de línea.', line: l, col: c, start, end: i });
-        } else if (regla.token === 'NUMERO') push('NUMERO', parseInt(lexema, 10));
+        } else if (regla.token === 'NUMERO' || regla.token === 'DECIMAL') push(regla.token, Number(lexema));
         else if (regla.token === 'PALABRA') {
           const base = Malla.sinTildes(lexema);
           if (lexema === lexema.toLowerCase() && Malla.KEYWORDS.has(base)) push('RESERVADA', base); else push('ID', lexema);

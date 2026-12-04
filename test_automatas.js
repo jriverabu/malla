@@ -17,9 +17,9 @@ module.exports = function ({ fase, prueba, assert, M, E, G, A }) {
     assert.equal(A.thompson([{ regex: 'a*' }]).porRegla[0].estados, 4);
     assert.equal(A.thompson([{ regex: 'a|b' }]).porRegla[0].estados, 6);
   });
-  prueba('Clases de caracteres: 10 clases y las letras quedan en una sola', () => {
+  prueba('Clases de caracteres: 11 clases y las letras quedan en una sola', () => {
     const cl = gen.clases;
-    assert.equal(cl.clases.length, 10);
+    assert.equal(cl.clases.length, 11);
     assert.equal(cl.claseDe('a'), cl.claseDe('Ñ')); assert.equal(cl.claseDe('a'), cl.claseDe('_'));
     assert.notEqual(cl.claseDe('a'), cl.claseDe('7'));
     assert.equal(cl.claseDe('ü'), cl.claseDe(';')); // ambos son "otro"
@@ -35,19 +35,22 @@ module.exports = function ({ fase, prueba, assert, M, E, G, A }) {
     for (const r of A.REGLAS) { const Aut = A.generarUna(r); assert.ok(Aut.min.estados.length <= Aut.afd.estados.length, r.token); }
     assert.ok(gen.min.estados.length < gen.afd.estados.length);
   });
-  prueba('Autómata del léxico: AFN 43, AFD 14, AFD mínimo 11 estados', () => {
-    assert.deepEqual([gen.afn.n, gen.afd.estados.length, gen.min.estados.length], [43, 14, 11]);
+  prueba('Autómata del léxico: AFN 53, AFD 16, AFD mínimo 13 estados', () => {
+    assert.deepEqual([gen.afn.n, gen.afd.estados.length, gen.min.estados.length], [53, 16, 13]);
   });
-  prueba('Cada estado de aceptación del AFD mínimo reconoce un solo token', () => {
+  prueba('Cada token tiene exactamente un estado de aceptación en el AFD mínimo', () => {
     const tokens = gen.min.estados.filter((e) => e.acepta !== null).map((e) => e.acepta);
     assert.equal(tokens.length, new Set(tokens).size);
     assert.equal(tokens.length, A.REGLAS.length);
   });
-  prueba('Máximo bocado y prioridad: "12abc" empieza con NUMERO de 2 caracteres', () => {
-    const r = A.recorrer(gen, '12abc');
-    assert.deepEqual(r.ultimo, { hasta: 2, token: 'NUMERO' });
-    assert.equal(acepta(gen, '"hola"'), 'CADENA'); assert.equal(acepta(gen, '"hola'), 'CADENA_ABIERTA');
-    assert.equal(acepta(gen, 'materia'), 'PALABRA');
+  prueba('El refinamiento separa el inicio del estado "después del punto" (ninguno acepta)', () => {
+    assert.deepEqual(gen.min.rondas, [12, 13, 13]);
+    const tras = A.recorrer(gen, '12.').pasos.at(-1).a;
+    assert.equal(gen.min.estados[tras].acepta, null); assert.notEqual(tras, gen.min.inicio);
+  });
+  prueba('NUMERO y DECIMAL: "4.25" es DECIMAL; "1." es NUMERO seguido de un error', () => {
+    assert.equal(acepta(gen, '4.25'), 'DECIMAL'); assert.equal(acepta(gen, '425'), 'NUMERO');
+    assert.deepEqual(lex('1. 3').tokens.map((x) => x.type), ['NUMERO', 'ERROR', 'NUMERO', 'EOF']);
   });
   for (const k of Object.keys(E)) {
     prueba(`${k}: mismos tokens y errores que el léxico escrito a mano`, () => {

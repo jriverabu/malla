@@ -279,6 +279,14 @@
       },
       libre(n) { const num = toks(n)[1]; return { type: 'Libre', creditos: num.value, ...pos(num) }; },
       plan(n) { const cad = toks(n)[1]; return { type: 'Plan', nombre: cad.value, hijos: nodos(n, 'semestre').map(semestre), ...pos(cad) }; },
+      equivale(n) {
+        const t = toks(n), corte = t.findIndex((x) => x.type === 'RESERVADA' && x.value === 'a');
+        const refs = (xs) => xs.filter((x) => x.type === 'ID').map((x) => ({ type: 'Ref', id: x.value, ...pos(x) }));
+        return { type: 'Equivale', viejas: refs(t.slice(1, corte)), nuevas: refs(t.slice(corte + 1)), ...pos(t[0]) };
+      },
+      historia(n) { const cad = toks(n)[1]; return { type: 'Historia', nombre: cad.value, hijos: nodos(n).map((h) => conv[h.s](h)), ...pos(cad) }; },
+      aprobada(n) { const [, id, nota] = toks(n); return { type: 'Aprobada', id: id.value, nota: nota ? { valor: nota.value, ...pos(nota) } : null, ...pos(id) }; },
+      semestres(n) { const num = toks(n)[1]; return { type: 'Semestres', n: num.value, ...pos(num) }; },
     };
     function cuerpo(n) { return nodos(n).filter((h) => h.s !== 'exige').map((h) => conv[h.s](h)); }
     function requisitos(n) { return nodos(n, 'clausula').map((c) => ({ type: 'Clausula', alts: nodos(c, 'alternativa').map(alternativa) })); }
@@ -296,12 +304,14 @@
       });
       return { type: 'Semestre', items, ...pos(kw) };
     }
-    const ast = { type: 'Programa', carrera: null, tope: null, minimo: null, exige: null, cuerpo: [], planes: [] };
+    const ast = { type: 'Programa', carrera: null, tope: null, minimo: null, exige: null, cuerpo: [], planes: [], equivalencias: [], historias: [] };
     for (const d of nodos(raiz, 'decl')) {
       const h = d.hijos[0], t = toks(h);
       if (h.s === 'carrera') ast.carrera = { type: 'Carrera', nombre: t[1].value, line: t[0].line };
       else if (h.s === 'tope' || h.s === 'minimo' || h.s === 'exige') ast[h.s] = { type: h.s[0].toUpperCase() + h.s.slice(1), valor: t[1].value, ...pos(t[1]) };
       else if (h.s === 'plan') ast.planes.push(conv.plan(h));
+      else if (h.s === 'equivale') ast.equivalencias.push(conv.equivale(h));
+      else if (h.s === 'historia') ast.historias.push(conv.historia(h));
       else ast.cuerpo.push(conv[h.s](h));
     }
     return ast;

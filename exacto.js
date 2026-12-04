@@ -63,9 +63,8 @@
     return LS;
   }
 
-  function factible(P, K, presupuesto) {
-    const LS = fechasLimite(P, K), memo = new Set();
-    let nodos = 0, agotado = false, solucion = null;
+  // Cálculos que dependen solo del problema: créditos por ámbito, cláusulas cumplidas e inicio más temprano.
+  function herramientas(P) {
     const credDe = (cred, k) => cred.get(k) || 0;
     const sumar = (cred, i) => { const s = P.info(P.ids[i]); for (const k of ['*', s.componente && clave(s.componente), s.agrupacion && clave(s.agrupacion)]) if (k) cred.set(k, credDe(cred, k) + P.cr[i]); };
     const clave = (x) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -109,6 +108,15 @@
       }
       return E;
     }
+
+    return { credDe, sumar, cumple, porCreditos, tempranos };
+  }
+
+  // K es el número del último semestre permitido; la búsqueda empieza en estado.semestre (1 si no hay historia).
+  function factible(P, K, presupuesto, inicio) {
+    const LS = fechasLimite(P, K), memo = new Set();
+    let nodos = 0, agotado = false, solucion = null;
+    const { credDe, sumar, cumple, tempranos } = herramientas(P);
 
     function dfs(k, done, cred, plan, quedan, credQuedan) {
       if (!quedan) { solucion = plan.slice(); return true; }
@@ -184,20 +192,33 @@
       if (!ok && !agotado) memo.add(llave);
       return ok;
     }
-    const ok = dfs(1, new Array(P.n).fill(0), new Map(), [], P.n, P.cr.reduce((a, b) => a + b, 0));
+    const ini = inicio || { done: new Array(P.n).fill(0), cred: new Map(), semestre: 1 };
+    const pendientes = ini.done.reduce((a, d) => a + (d ? 0 : 1), 0), credPend = P.cr.reduce((a, c, i) => a + (ini.done[i] ? 0 : c), 0);
+    const ok = dfs(ini.semestre, ini.done.slice(), new Map(ini.cred), [], pendientes, credPend);
     return { estado: ok ? 'si' : agotado ? 'desconocido' : 'no', plan: solucion, nodos: Math.min(nodos, presupuesto), estados: memo.size };
   }
 
-  // Busca el plan óptimo entre la cota inferior y el plan heurístico.
+  // Busca el plan óptimo entre la cota inferior y el plan heurístico. Con opciones.estado (historia académica)
+  // planifica solo lo que falta, desde el semestre estado.semestre, y cuenta los semestres que faltan.
   function planOptimo(Malla, sem, tope, opciones = {}) {
-    const t0 = Date.now(), presupuesto = opciones.presupuesto || 200000;
-    const heur = Malla.plan(sem, tope, 'optimizado');
-    const cota = Malla.lowerBound(sem, tope);
+    const t0 = Date.now(), presupuesto = opciones.presupuesto || 200000, est = opciones.estado;
+    const heur = Malla.plan(sem, tope, 'optimizado', 400, est);
+    const P = preparar(Malla, sem, tope);
+    const inicio = { done: P.ids.map((id) => (est && est.done.has(id) ? 1 : 0)), cred: new Map(est ? est.cred : []), semestre: est ? est.semestre : 1 };
+    let cota;
+    if (!est) cota = Malla.lowerBound(sem, tope);
+    else { // cota desde el estado: inicio más temprano de lo pendiente y créditos que faltan
+      const E = herramientas(P).tempranos(inicio.semestre, inicio.done, inicio.cred);
+      let ultimo = inicio.semestre - 1, cr = 0;
+      for (let i = 0; i < P.n; i++) if (!inicio.done[i]) { ultimo = Math.max(ultimo, E[i]); cr += P.cr[i]; }
+      cota = Math.max(ultimo - inicio.semestre + 1, Math.ceil(cr / tope), 0);
+    }
     if (!heur) return { estado: 'imposible', semestres: null, cota, ms: Date.now() - t0 };
-    const P = preparar(Malla, sem, tope), pasos = [];
+    if (heur.length === 0) return { estado: 'optimo', semestres: [], heuristico: 0, cota: 0, cotaDemostrada: 0, pasos: [], ms: Date.now() - t0 };
+    const pasos = [], desde = inicio.semestre - 1;
     let cotaDemostrada = cota;
     for (let K = cota; K < heur.length; K++) {
-      const r = factible(P, K, presupuesto);
+      const r = factible(P, desde + K, presupuesto, inicio);
       pasos.push({ K, estado: r.estado, nodos: r.nodos });
       if (r.estado === 'si') return { estado: 'optimo', semestres: r.plan.map((s) => P.ids.filter((id) => s.includes(id))), heuristico: heur.length, cota, cotaDemostrada: K, pasos, ms: Date.now() - t0 };
       if (r.estado === 'desconocido') return { estado: 'desconocido', semestres: heur, heuristico: heur.length, cota, cotaDemostrada, pasos, ms: Date.now() - t0 };

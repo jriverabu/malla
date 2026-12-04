@@ -5,8 +5,8 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
   const code = $('#code'), hl = $('#hl'), gutter = $('#gutter'), view = $('#view');
-  const TABS = ['lexico', 'sintaxis', 'semantica', 'plan', 'codigo'];
-  const TCLASS = { RESERVADA: 't-k', ID: 't-i', NUMERO: 't-n', CADENA: 't-s', COMENTARIO: 't-c', ERROR: 't-e', LLAVE_IZQ: 't-p', LLAVE_DER: 't-p', COMA: 't-p' };
+  const TABS = ['lexico', 'sintaxis', 'semantica', 'plan', 'historia', 'codigo'];
+  const TCLASS = { RESERVADA: 't-k', ID: 't-i', NUMERO: 't-n', DECIMAL: 't-n', CADENA: 't-s', COMENTARIO: 't-c', ERROR: 't-e', LLAVE_IZQ: 't-p', LLAVE_DER: 't-p', COMA: 't-p' };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const st = { tab: 'plan', modo: 'optimizado', pin: null, fmt: 'mermaid', R: null, vistas: null, cota: 0, edgeTimer: 0, semOf: new Map() };
   const vista = () => st.vistas[st.modo] || st.vistas.optimizado;
@@ -91,7 +91,7 @@
   // ----- vistas -----
   function render(animate) {
     document.querySelectorAll('.phase').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === st.tab));
-    ({ lexico: vLexico, sintaxis: vSintaxis, semantica: vSemantica, plan: vPlan, codigo: vCodigo })[st.tab](animate);
+    ({ lexico: vLexico, sintaxis: vSintaxis, semantica: vSemantica, plan: vPlan, historia: vHistoria, codigo: vCodigo })[st.tab](animate);
   }
   function blocked(titulo) {
     const R = st.R, cyc = R.sem.cycles.map((c) => `<div class="cycle">${esc([...c, c[0]].join(' → '))}</div>`).join(' ');
@@ -488,6 +488,55 @@
       <span><i class="key post"></i>Desbloquea <b>${g.desc.size}</b>${g.desbloquea.length ? ' (directas: ' + esc(g.desbloquea.join(', ')) + ')' : ''}</span>
       <span>${hol}</span></div>`;
   }
+
+  // ----- historia académica -----
+  function vHistoria() {
+    const R = st.R;
+    if (!R.ok) { view.innerHTML = blocked('No se puede analizar una historia'); return; }
+    if (!R.historias.length) {
+      view.innerHTML = `<h2>Historia académica</h2><p class="lead">Agrega al programa un bloque <code>historia</code> con lo que un estudiante ya aprobó. El compilador aplica las equivalencias con el plan anterior, valida la historia, calcula el avance y el P.A.P.A., y planifica lo que le falta desde su próximo semestre. El ejemplo «Carrera ficticia» trae uno.</p>
+        <pre class="codeout">equivale CAL1 a CALC1          # materia del plan anterior → plan actual
+
+historia "Ana Gómez" {
+  semestres 3                  # semestres cursados
+  aprobada PROG 4.5            # código y nota (opcional)
+  aprobada CAL1 4.0            # código del plan anterior: se homologa
+  libre 3 creditos
+}</pre>`;
+      return;
+    }
+    const i = Math.min(st.hist || 0, R.historias.length - 1), H = R.historias[i], tope = R.sem.tope;
+    const sel = R.historias.length > 1 ? `<div class="seg subnav">${R.historias.map((x, j) => `<button type="button" data-hist="${j}" aria-pressed="${i === j}">${esc(x.nombre)}</button>`).join('')}</div>` : '';
+    const X = st.histExacto && st.histExacto.i === i && st.histExacto.src === code.value ? st.histExacto.o : null;
+    const semestres = X ? X.semestres : H.restante || [];
+    const k0 = H.estado.semestre, pct = H.exigidos ? Math.round((100 * H.aprobadosTotal) / H.exigidos) : 0;
+    const cifra = (n, t) => `<div><b>${n}</b><small>${t}</small></div>`;
+    const avance = H.avance.map((a) => `<span style="padding-left:${a.nivel * 16}px">${esc(a.nombre)}</span><span class="meter"><i style="width:${a.exigidos ? Math.min(100, (100 * a.aprobados) / a.exigidos) : 0}%"></i></span><span class="n">${a.aprobados}/${a.exigidos}</span>`).join('');
+    const homolog = H.homologaciones.length ? `<h3>Homologaciones</h3><div class="tbl-wrap"><table class="ll"><thead><tr><th>Plan anterior</th><th>Plan actual</th><th>Nota</th></tr></thead><tbody>${H.homologaciones.map((e) => `<tr><td>${e.viejas.join(', ')}</td><td>${e.nuevas.map((n) => `${n} · ${esc(R.sem.sym.get(n).nombre)}`).join('<br>')}</td><td class="num">${e.nota === null ? '' : e.nota.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const nombre = (id) => { const s = Malla.info(R.sem, H.vista, id); return s.libre ? 'Libre elección' : s.nombre; };
+    const primero = new Set(semestres[0] || []);
+    const chips = H.inscribibles.map((id) => `<span class="h-chip${primero.has(id) ? ' sug' : ''}" title="${esc(nombre(id))}"><code>${esc(id)}</code> ${esc(nombre(id))} · ${Malla.info(R.sem, H.vista, id).creditos}</span>`).join('');
+    const cols = semestres.map((s, j) => {
+      const cr = s.reduce((a, id) => a + Malla.info(R.sem, H.vista, id).creditos, 0);
+      return `<div class="h-sem"><h4>Semestre ${k0 + j}<span>${cr} cr</span></h4><ul>${s.map((id) => `<li><code>${esc(id)}</code> <span>${esc(nombre(id))}</span></li>`).join('') || '<li><span>sin materias que se dicten</span></li>'}</ul></div>`;
+    }).join('');
+    const estadoX = X ? (X.estado === 'optimo' ? `<span class="good">Óptimo demostrado</span>: ${pl(X.semestres.length, 'semestre', 'semestres')} (${X.pasos.length ? `${X.pasos.reduce((a, p) => a + p.nodos, 0)} nodos, ` : 'el plan ya alcanza la cota, no hizo falta buscar; '}${X.ms} ms).` : `El exacto no terminó: el óptimo está entre ${X.cotaDemostrada} y ${X.semestres.length}.`)
+      : `Plan heurístico. <button class="btn" type="button" id="h-exacto">Demostrar el óptimo</button>`;
+    const diags = H.diags.map((d) => `<div class="conflict" style="border-color:${d.sev === 'error' ? 'var(--err)' : 'var(--warn, #b7791f)'}">${d.code} · ${esc(d.msg)}</div>`).join('');
+    view.innerHTML = `${sel}<h2>${esc(H.nombre)}</h2><p class="lead">Historia académica: se aplican las equivalencias con el plan anterior, se eligen las optativas según lo aprobado y se planifica lo que falta desde el semestre ${k0} (${k0 % 2 ? 'impar' : 'par'}), con tope de ${tope} créditos.</p>
+      <div class="h-cifras">${cifra(`${H.aprobadosTotal}<small style="font-size:14px"> / ${H.exigidos}</small>`, `créditos aprobados (${pct} %)`)}${cifra(H.papa === null ? '—' : H.papa.toFixed(2), 'P.A.P.A. (promedio ponderado)')}${cifra(H.cursados, 'semestres cursados')}${cifra(semestres.length, `semestres para graduarse · ${H.creditosFaltan} créditos`)}</div>
+      ${diags}
+      <h3>Avance por componente</h3><div class="h-avance">${avance}</div>
+      ${homolog}
+      <h3>Puede inscribir en el semestre ${k0}</h3><p class="lead">Materias con los requisitos cumplidos que se dictan en el semestre ${k0}. Resaltadas, las que propone el plan.</p><div class="h-chips">${chips || '<span class="lead">Ninguna.</span>'}</div>
+      <h3>Plan de lo que falta</h3><p class="lead">${estadoX}</p><div class="h-sems">${cols || '<p class="lead">Ya completó el plan.</p>'}</div>`;
+    const b = $('#h-exacto');
+    if (b) b.addEventListener('click', () => {
+      b.textContent = 'Buscando…'; b.disabled = true;
+      setTimeout(() => { st.histExacto = { i, src: code.value, o: Exacto.planOptimo(Malla, H.vista, tope, { estado: H.estado, presupuesto: PRESUPUESTO }) }; vHistoria(); }, 30);
+    });
+  }
+  view.addEventListener('click', (e) => { const h = e.target.closest('[data-hist]'); if (h) { st.hist = +h.dataset.hist; vHistoria(); } });
 
   function vCodigo() {
     const R = st.R;

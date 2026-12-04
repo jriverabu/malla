@@ -22,8 +22,8 @@ module.exports = function ({ fase, prueba, assert, M, E, G }) {
     for (const n of ['requisitos', 'clausula', 'alternativa']) assert.deepEqual(set(g.FIRST.get(n)), ['ID', 'NUMERO']);
     assert.deepEqual(set(g.FIRST.get('clausula_1')), ["'o'", 'ε']);
   });
-  prueba('FIRST(decl) son las 12 palabras que abren una declaración', () => {
-    assert.equal(g.FIRST.get('decl').size, 12);
+  prueba('FIRST(decl) son las 14 palabras que abren una declaración', () => {
+    assert.equal(g.FIRST.get('decl').size, 14);
     assert.ok(!g.FIRST.get('decl').has("'incluye'") && !g.FIRST.get('decl').has("'semestre'"));
   });
   prueba("FOLLOW(cláusula) contiene ',' 'y', el fin de bloque, el fin de archivo y el inicio de otra declaración", () => {

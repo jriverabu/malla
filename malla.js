@@ -4,7 +4,7 @@
   'use strict';
 
   const KEYWORDS = new Set(['carrera', 'tope', 'minimo', 'exige', 'creditos', 'componente', 'agrupacion', 'area', 'elige', 'incluye',
-    'materia', 'codigo', 'requiere', 'o', 'y', 'de', 'libre', 'externa', 'plan', 'semestre', 'correquisito', 'oferta', 'par', 'impar']);
+    'materia', 'codigo', 'requiere', 'o', 'y', 'de', 'libre', 'externa', 'plan', 'semestre', 'correquisito', 'oferta', 'par', 'impar', 'equivale', 'a', 'historia', 'aprobada', 'semestres']);
   const sinTildes = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
   const clave = (s) => sinTildes(String(s)).toLowerCase().trim();
 
@@ -35,7 +35,9 @@
       }
       if (/[0-9]/.test(ch)) {
         while (i < src.length && /[0-9]/.test(src[i])) i++;
-        col += i - start; push('NUMERO', parseInt(src.slice(start, i), 10), start, l, c); continue;
+        let tipo = 'NUMERO';
+        if (src[i] === '.' && /[0-9]/.test(src[i + 1] || '')) { i++; tipo = 'DECIMAL'; while (i < src.length && /[0-9]/.test(src[i])) i++; } // las notas llevan decimales
+        col += i - start; push(tipo, Number(src.slice(start, i)), start, l, c); continue;
       }
       if (isIdStart(ch)) {
         while (i < src.length && isId(src[i])) i++;
@@ -58,7 +60,7 @@
 
   // ---------- 2. Análisis sintáctico (descenso recursivo con recuperación) ----------
   const GRAMATICA = `programa    → decl*
-decl        → carrera | tope | minimo | exige | externa | componente | agrupacion | elige | materia | libre | plan
+decl        → carrera | tope | minimo | exige | externa | componente | agrupacion | elige | materia | libre | plan | equivale | historia
 carrera     → 'carrera' CADENA
 tope        → 'tope' NUMERO 'creditos'
 minimo      → 'minimo' NUMERO 'creditos'
@@ -76,7 +78,11 @@ alternativa → ID | NUMERO 'creditos' ('de' CADENA)?
 libre       → 'libre' NUMERO 'creditos'
 plan        → 'plan' CADENA '{' semestre* '}'
 semestre    → 'semestre' item (',' item)*
-item        → ID | 'libre' NUMERO`;
+item        → ID | 'libre' NUMERO
+equivale    → 'equivale' ID (',' ID)* 'a' ID (',' ID)*
+historia    → 'historia' CADENA '{' (aprobada | libre | semestres)* '}'
+aprobada    → 'aprobada' ID (NUMERO | DECIMAL)?
+semestres   → 'semestres' NUMERO`;
 
   function parse(allTokens) {
     const toks = allTokens.filter((t) => t.type !== 'COMENTARIO' && t.type !== 'ERROR');
@@ -94,14 +100,14 @@ item        → ID | 'libre' NUMERO`;
     }
     function expect(type, what, hint) {
       const t = peek();
-      if (t.type !== type) fail(`Se esperaba ${what} y se encontró ${show(t)}`, hint);
+      if (t.type !== type) fail(`Se esperaba ${what} y se encontró ${show(t)}`, type === 'NUMERO' && t.type === 'DECIMAL' ? 'Los créditos y los semestres son números enteros; los decimales solo van en las notas.' : hint);
       p++; return t;
     }
     function creditos(num) { // recuperación por inserción: si falta 'creditos' se reporta y se sigue
       if (isKw(peek(), 'creditos')) { p++; return; }
       errors.push({ sev: 'error', code: 'S002', fase: 'sintaxis', msg: `Falta la palabra 'creditos' después de ${num.value}`, hint: `Escribe: ${num.value} creditos`, ...pos(num) });
     }
-    const DECL = ['carrera', 'tope', 'minimo', 'exige', 'componente', 'agrupacion', 'area', 'elige', 'incluye', 'materia', 'libre', 'externa', 'plan', 'semestre'];
+    const DECL = ['carrera', 'tope', 'minimo', 'exige', 'componente', 'agrupacion', 'area', 'elige', 'incluye', 'materia', 'libre', 'externa', 'plan', 'semestre', 'equivale', 'historia', 'aprobada', 'semestres'];
     function sync() { // modo pánico: avanza hasta el inicio de la siguiente declaración
       while (peek().type !== 'EOF') {
         const t = peek();
@@ -172,7 +178,7 @@ item        → ID | 'libre' NUMERO`;
       p++; delete node.tok;
       return node;
     }
-    const ast = { type: 'Programa', carrera: null, tope: null, minimo: null, exige: null, cuerpo: [], planes: [] };
+    const ast = { type: 'Programa', carrera: null, tope: null, minimo: null, exige: null, cuerpo: [], planes: [], equivalencias: [], historias: [] };
     function decl(permitidas, ctx) {
       const t = peek();
       if (t.type !== 'RESERVADA' || !permitidas.includes(t.value))
@@ -203,11 +209,25 @@ item        → ID | 'libre' NUMERO`;
             else { const r = expect('ID', 'el código de una materia', "Un semestre es una lista de códigos separados por comas; 'libre 3' reserva 3 créditos de libre elección."); items.push({ type: 'Ref', id: r.value, ...pos(r) }); }
           } while (peek().type === 'COMA' && ++p);
           return { type: 'Semestre', items, ...pos(t) }; }
+        case 'equivale': { p++; // materias del plan anterior → materias del plan actual
+          const lista = (que) => { const out = []; do { const r = expect('ID', que, 'Ejemplo: equivale CALC1, CALC2 a CALDIF'); out.push({ type: 'Ref', id: r.value, ...pos(r) }); } while (peek().type === 'COMA' && ++p); return out; };
+          const viejas = lista('el código de una materia del plan anterior');
+          if (!isKw(peek(), 'a')) fail(`Se esperaba 'a' y se encontró ${show(peek())}`, 'Ejemplo: equivale CALC1 a CALDIF (CALC1 del plan anterior cuenta como CALDIF)');
+          p++;
+          return { type: 'Equivale', viejas, nuevas: lista('el código de una materia del plan actual'), ...pos(t) }; }
+        case 'historia': { p++; const n = expect('CADENA', 'el nombre del estudiante entre comillas');
+          return bloque('una historia', ['aprobada', 'libre', 'semestres'], { type: 'Historia', nombre: n.value, hijos: [], ...pos(n), tok: t }); }
+        case 'aprobada': { p++; const id = expect('ID', 'el código de la materia aprobada', 'Ejemplo: aprobada PROG 4.2');
+          let nota = null;
+          if (peek().type === 'NUMERO' || peek().type === 'DECIMAL') nota = { valor: toks[p].value, ...pos(toks[p++]) };
+          return { type: 'Aprobada', id: id.value, nota, ...pos(id) }; }
+        case 'semestres': { p++; const n = expect('NUMERO', 'cuántos semestres lleva cursados'); return { type: 'Semestres', n: n.value, ...pos(n) }; }
       }
     }
-    const TOP = ['carrera', 'tope', 'minimo', 'exige', 'externa', 'componente', 'agrupacion', 'area', 'elige', 'materia', 'libre', 'plan'];
+    const TOP = ['carrera', 'tope', 'minimo', 'exige', 'externa', 'componente', 'agrupacion', 'area', 'elige', 'materia', 'libre', 'plan', 'equivale', 'historia'];
+    const destino = { Plan: 'planes', Equivale: 'equivalencias', Historia: 'historias' };
     while (peek().type !== 'EOF') {
-      try { const d = decl(TOP, null); if (d) (d.type === 'Plan' ? ast.planes : ast.cuerpo).push(d); } catch (e) {
+      try { const d = decl(TOP, null); if (d) ast[destino[d.type] || 'cuerpo'].push(d); } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         const b = p; sync();
         if (p === b && peek().type !== 'EOF') { p++; sync(); } // garantiza avance y salta la declaración no permitida
@@ -415,6 +435,18 @@ item        → ID | 'libre' NUMERO`;
         vistos.add(r.id);
       }
     }
+    // equivalencias: materias del plan anterior (códigos que ya no existen) → materias del plan actual
+    const equivalencias = [], viejasVistas = new Map();
+    for (const e of ast.equivalencias || []) {
+      let ok = true;
+      for (const r of e.nuevas) if (!sym.has(r.id)) { ok = false; D('error', 'E014', `La equivalencia otorga ${r.id}, que no es una materia del pénsum`, sugerir(r.id) || 'A la derecha de \'a\' van materias del plan actual.', r); }
+      for (const r of e.viejas) {
+        if (sym.has(r.id)) D('warn', 'W005', `${r.id} es una materia del plan actual; en una equivalencia se esperaba un código del plan anterior`, 'Si es la misma materia no necesita equivalencia.', r);
+        if (viejasVistas.has(r.id)) D('warn', 'W006', `${r.id} ya aparece en otra equivalencia (línea ${viejasVistas.get(r.id)})`, 'Una materia del plan anterior se homologa una sola vez.', r);
+        viejasVistas.set(r.id, r.line);
+      }
+      if (ok) equivalencias.push({ viejas: e.viejas.map((r) => r.id), nuevas: e.nuevas.map((r) => r.id), node: e });
+    }
     for (const g of grupos) {
       for (const r of g.incluye) {
         if (!sym.has(r.id)) D('error', 'E002', `El grupo "${g.nombre}" incluye ${r.id}, que no está declarada`, sugerir(r.id) || `Declara la materia ${r.id} en el grupo al que pertenece.`, r);
@@ -459,7 +491,7 @@ item        → ID | 'libre' NUMERO`;
       metrics = { rutaCritica: gr.ruta, largoCritico: gr.L, totalCreditos: orden.reduce((a, id) => a + (sym.get(id) || pseudo.get(id)).creditos, 0) };
     }
     diags.sort((a, b) => a.line - b.line || a.col - b.col);
-    return { ...base, ids, orden: [...ids, ...pseudo.keys()], pseudo, graph: gr.g, colores, cycles: gr.cycles.map((c) => c.ids), metrics, totalDeclarado,
+    return { ...base, ids, orden: [...ids, ...pseudo.keys()], pseudo, graph: gr.g, colores, cycles: gr.cycles.map((c) => c.ids), metrics, totalDeclarado, equivalencias,
       carrera: ast.carrera ? ast.carrera.nombre : 'Carrera sin nombre', topeDeclarado: !!ast.tope, diags };
   }
 
@@ -481,11 +513,13 @@ item        → ID | 'libre' NUMERO`;
   // Planificación por lista con prioridad. En cada semestre recorre las materias en orden y toma las que caben,
   // tienen sus requisitos aprobados y se dictan en ese semestre. Una materia con correquisitos pendientes entra
   // junto con ellos (su cierre) o no entra.
-  function listSchedule(sem, tope, order) {
-    const done = new Set(), cred = new Map(), left = new Set(order), plan = [];
+  // estado (opcional): materias ya aprobadas, créditos por ámbito y número del próximo semestre (historia académica)
+  function listSchedule(sem, tope, order, estado) {
+    const done = new Set(estado ? estado.done : []), cred = new Map(estado ? estado.cred : []), left = new Set(order.filter((id) => !done.has(id))), plan = [];
+    const k0 = estado ? estado.semestre : 1;
     let vacios = 0;
     while (left.size) {
-      const k = plan.length + 1, pick = new Set();
+      const k = plan.length + k0, pick = new Set();
       let load = 0;
       const disponible = (id) => { const s = info(sem, null, id); return left.has(id) && !pick.has(id) && ofertaOk(s, k) && !pendiente(sem, s, done, cred); };
       const cierre = (id) => {
@@ -528,16 +562,17 @@ item        → ID | 'libre' NUMERO`;
     return { ...sem, ids, orden, graph: gr.g, metrics: { rutaCritica: gr.ruta, largoCritico: gr.L, totalCreditos: orden.reduce((a, id) => a + info(sem, null, id).creditos, 0) } };
   }
 
-  function plan(sem, tope, modo, reinicios = 400) {
+  function plan(sem, tope, modo, reinicios = 400, estado) {
     const { orden, graph } = sem;
-    if (modo === 'ingenuo') return listSchedule(sem, tope, orden); // orden de declaración
+    if (modo === 'ingenuo') return listSchedule(sem, tope, orden, estado); // orden de declaración
     const key = (id) => { const n = graph.get(id); return n.altura * 1e6 + n.desc.size * 1e3 + info(sem, null, id).creditos; };
-    let best = listSchedule(sem, tope, [...orden].sort((a, b) => key(b) - key(a)));
+    let best = listSchedule(sem, tope, [...orden].sort((a, b) => key(b) - key(a)), estado);
     if (!best) return null;
-    const cota = lowerBound(sem, tope), rnd = mulberry(20262);
+    const restantes = estado ? orden.filter((id) => !estado.done.has(id)).reduce((a, id) => a + info(sem, null, id).creditos, 0) : 0;
+    const cota = estado ? Math.ceil(restantes / tope) : lowerBound(sem, tope), rnd = mulberry(20262);
     for (let k = 0; k < reinicios && best.length > cota; k++) { // reinicios aleatorios sobre la prioridad
       const noise = new Map(orden.map((id) => [id, key(id) * (1 + (rnd() - 0.5) * 0.9)]));
-      const cand = listSchedule(sem, tope, [...orden].sort((a, b) => noise.get(b) - noise.get(a)));
+      const cand = listSchedule(sem, tope, [...orden].sort((a, b) => noise.get(b) - noise.get(a)), estado);
       if (cand && cand.length < best.length) best = cand;
     }
     return best;
@@ -607,6 +642,97 @@ item        → ID | 'libre' NUMERO`;
     const final = plan(actual.v, tope, 'optimizado');
     if (final && final.length < actual.plan.length) { actual.plan = final; actual.puntaje[0] = final.length; }
     return { vista: actual.v, semestres: actual.plan, puntaje: actual.puntaje, inicial: inicial.puntaje, cambios, evaluadas, podadas, rondas, cota: lowerBound(actual.v, tope) };
+  }
+
+  // ---------- Historia académica ----------
+  // Aplica equivalencias, valida la historia, calcula avance y P.A.P.A., elige las optativas según lo aprobado
+  // y planifica lo que falta desde el próximo semestre.
+  function analizarHistoria(sem, H, indice) {
+    const diags = [], { sym, externas } = sem;
+    const D = (sev, code, msg, hint, at) => diags.push({ sev, code, fase: 'historia', msg: `${H.nombre}: ${msg}`, hint, line: at.line, col: at.col, start: at.start, end: Math.max(at.end, at.start + 1) });
+    const viejas = new Set(sem.equivalencias.flatMap((e) => e.viejas));
+    const sugerir = (id) => { const best = [...sym.keys(), ...viejas].map((x) => [lev(x.toUpperCase(), id.toUpperCase()), x]).sort((a, b) => a[0] - b[0])[0]; return best && best[0] <= 1 ? `¿Quisiste decir ${best[1]}?` : null; };
+    let cursados = 0, libre = 0;
+    const aprobadas = new Map(), anteriores = new Map(), vistos = new Set(); // id → { nota, via }
+    for (const r of H.hijos) {
+      if (r.type === 'Semestres') { cursados = r.n; continue; }
+      if (r.type === 'Libre') { libre += r.creditos; continue; }
+      if (vistos.has(r.id)) { D('warn', 'H003', `${r.id} aparece dos veces`, 'Deja un solo registro por materia.', r); continue; }
+      vistos.add(r.id);
+      const nota = r.nota ? r.nota.valor : null;
+      if (nota !== null && (nota < 0 || nota > 5)) { D('error', 'H004', `la nota ${nota} de ${r.id} está fuera de la escala de 0.0 a 5.0`, 'Escribe la nota en la escala de 0.0 a 5.0.', r.nota); continue; }
+      if (nota !== null && nota < 3) { D('error', 'H005', `${r.id} tiene nota ${nota}: con menos de 3.0 no está aprobada`, 'Quita el registro o corrige la nota.', r.nota); continue; }
+      if (sym.has(r.id)) aprobadas.set(r.id, { nota, via: null, node: r });
+      else if (viejas.has(r.id)) anteriores.set(r.id, { nota, node: r });
+      else if (externas.has(r.id)) continue; // los requisitos externos ya se consideran cumplidos
+      else D('error', 'H001', `${r.id} no es una materia del pénsum ni del plan anterior`, sugerir(r.id) || 'Revisa el código o agrega su equivalencia.', r);
+    }
+    // homologaciones: si están todas las materias viejas, se otorgan las nuevas con el promedio de sus notas
+    const homologaciones = [];
+    for (const e of sem.equivalencias) {
+      const tiene = e.viejas.filter((v) => anteriores.has(v));
+      if (!tiene.length) continue;
+      if (tiene.length < e.viejas.length) {
+        const falta = e.viejas.filter((v) => !anteriores.has(v));
+        D('warn', 'H007', `para homologar ${e.nuevas.join(', ')} falta ${falta.join(', ')} del plan anterior`, `Con ${tiene.join(', ')} solas no se homologa.`, anteriores.get(tiene[0]).node);
+        continue;
+      }
+      const notas = tiene.map((v) => anteriores.get(v).nota).filter((x) => x !== null);
+      const nota = notas.length ? Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10 : null;
+      for (const n of e.nuevas) {
+        if (aprobadas.has(n)) { D('warn', 'H008', `${n} ya está aprobada y además se homologa por ${e.viejas.join(', ')}`, 'Cuenta una sola vez.', anteriores.get(tiene[0]).node); continue; }
+        aprobadas.set(n, { nota, via: e.viejas, node: anteriores.get(tiene[0]).node });
+      }
+      homologaciones.push({ viejas: e.viejas, nuevas: e.nuevas, nota });
+    }
+    // optativas: primero las aprobadas de cada grupo, luego las de la selección por defecto
+    const obligatorias = sem.ids.filter((id) => sym.get(id).obligatoria), usadas = new Set(obligatorias);
+    const ids = [...obligatorias], comoLibre = [];
+    for (const g of sem.grupos) {
+      let acc = 0;
+      for (const id of [...g.opciones.filter((x) => aprobadas.has(x)), ...g.elegidas, ...g.opciones]) {
+        if (acc >= g.creditos) break;
+        if (usadas.has(id)) continue;
+        usadas.add(id); ids.push(id); acc += sym.get(id).creditos;
+      }
+    }
+    for (const id of aprobadas.keys()) if (!ids.includes(id)) comoLibre.push(id); // optativa que sobra: cuenta como libre elección
+    const vista = seleccionar(sem, ids) || sem;
+    const creditoLibre = libre + comoLibre.reduce((a, id) => a + sym.get(id).creditos, 0);
+    const libreNodo = H.hijos.find((x) => x.type === 'Libre');
+    if (libreNodo && creditoLibre > sem.libreTotal) D('warn', 'H010', `tiene ${creditoLibre} créditos de libre elección y el pénsum solo exige ${sem.libreTotal}`, 'Los créditos que sobran no acercan al grado.', libreNodo);
+    for (const id of comoLibre) D('warn', 'H009', `${id} no hace falta en su grupo y sus ${sym.get(id).creditos} créditos cuentan como libre elección`, null, aprobadas.get(id).node);
+    // estado inicial para planificar: aprobadas + bloques de libre elección cubiertos
+    const done = new Set(), cred = new Map();
+    for (const id of aprobadas.keys()) if (vista.orden.includes(id)) { done.add(id); aprobar(sym.get(id), done, cred); }
+    let resto = creditoLibre;
+    for (const [id, b] of sem.pseudo) if (resto >= b.creditos) { resto -= b.creditos; done.add(id); aprobar(b, done, cred); }
+    // coherencia: materias aprobadas sin sus requisitos (puede pasar con homologaciones o historias mal escritas)
+    for (const [id, a] of aprobadas) {
+      const c = pendiente(vista, sym.get(id), done, cred);
+      if (c) D('warn', 'H002', `${id} está aprobada pero no aparece su requisito ${textoClausula(c)}`, 'Revisa la historia: puede faltar un registro.', a.node);
+    }
+    // avance y P.A.P.A.
+    const total = new Map(); // créditos de la selección por ámbito
+    for (const id of vista.orden) aprobar(info(vista, null, id), new Set(), total);
+    const avance = [];
+    const recorrer = (nodos, nivel) => { for (const n of nodos) if (n.type === 'Componente' || n.type === 'Agrupacion') { avance.push({ nombre: n.nombre, nivel, exigidos: n.exige ? n.exige.valor : total.get(clave(n.nombre)) || 0, aprobados: cred.get(clave(n.nombre)) || 0 }); recorrer(n.hijos, nivel + 1); } };
+    recorrer(sem.ast ? sem.ast.cuerpo : [], 0);
+    if (sem.libreTotal) avance.push({ nombre: 'Libre elección', nivel: 0, exigidos: sem.libreTotal, aprobados: Math.min(creditoLibre, sem.libreTotal) });
+    const aprobadosTotal = [...aprobadas.keys()].reduce((a, id) => a + sym.get(id).creditos, 0) + libre;
+    const conNota = [...aprobadas].filter(([, a]) => a.nota !== null);
+    const papa = conNota.length ? Math.round((conNota.reduce((a, [id, x]) => a + x.nota * sym.get(id).creditos, 0) / conNota.reduce((a, [id]) => a + sym.get(id).creditos, 0)) * 100) / 100 : null;
+    // próximo semestre: qué se puede inscribir y plan de lo que falta
+    const estado = { done, cred, semestre: cursados + 1 };
+    const inscribibles = vista.orden.filter((id) => !done.has(id) && ofertaOk(info(vista, null, id), estado.semestre) && !pendiente(vista, info(vista, null, id), done, cred)
+      && correquisitosDe(vista, id).every((c) => done.has(c) || !pendiente(vista, info(vista, null, c), done, cred)));
+    const tope = sem.tope, restante = plan(vista, tope, 'optimizado', 400, estado);
+    const faltan = vista.orden.filter((id) => !done.has(id));
+    return {
+      nombre: H.nombre, indice, diags, cursados, aprobadas, homologaciones, comoLibre, libre: creditoLibre, vista, estado, avance, papa,
+      aprobadosTotal, exigidos: sem.totalDeclarado || (sem.metrics && sem.metrics.totalCreditos) || 0, inscribibles, restante, faltan,
+      creditosFaltan: faltan.reduce((a, id) => a + info(vista, null, id).creditos, 0),
+    };
   }
 
   // Verificador: comprueba un plan escrito a mano (bloque 'plan') contra todas las reglas del pénsum.
@@ -685,11 +811,14 @@ item        → ID | 'libre' NUMERO`;
   function compile(src, opciones) { // opciones.lex permite usar otro analizador léxico (el generado por autómatas)
     const lx = (opciones && opciones.lex ? opciones.lex : lex)(src), ps = parse(lx.tokens), sem = analyze(ps.ast);
     const planes = ps.ast.planes.map((P, i) => verifyPlan(sem, P, i));
-    const diags = [...lx.errors, ...ps.errors, ...sem.diags, ...planes.flatMap((p) => p.diags)].sort((a, b) => a.line - b.line || a.col - b.col);
-    const errores = diags.filter((d) => d.sev === 'error' && d.fase !== 'plan').length; // los errores de un plan escrito a mano no bloquean el pénsum
-    return { tokens: lx.tokens, ast: ps.ast, sem, planes, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
+    sem.ast = ps.ast;
+    const historias = sem.metrics ? ps.ast.historias.map((H, i) => analizarHistoria(sem, H, i)) : [];
+    const diags = [...lx.errors, ...ps.errors, ...sem.diags, ...planes.flatMap((p) => p.diags), ...historias.flatMap((h) => h.diags)].sort((a, b) => a.line - b.line || a.col - b.col);
+    // los errores de un plan escrito a mano o de una historia no bloquean el pénsum
+    const errores = diags.filter((d) => d.sev === 'error' && d.fase !== 'plan' && d.fase !== 'historia').length;
+    return { tokens: lx.tokens, ast: ps.ast, sem, planes, historias, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
   }
 
-  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, seleccionar, optimizarOptativas, pendiente, aprobar, ofertaOk, clave, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
+  const api = { KEYWORDS, sinTildes, lex, parse, analyze, analizarHistoria, plan, verifyPlan, lowerBound, seleccionar, optimizarOptativas, pendiente, aprobar, ofertaOk, clave, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Malla = api;
 })(typeof window !== 'undefined' ? window : globalThis);
