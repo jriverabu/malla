@@ -153,7 +153,8 @@ item        → ID | 'libre' NUMERO`;
         try { const d = decl(permitidas, ctx); if (d) node.hijos.push(d); } catch (e) {
           if (!(e instanceof ParseError)) throw e;
           const b = p; sync();
-          if (p === b && peek().type !== 'LLAVE_DER' && peek().type !== 'EOF') p++;
+          // si el error fue la propia palabra que abre la declaración, se salta la declaración completa (evita errores en cascada)
+          if (p === b && peek().type !== 'LLAVE_DER' && peek().type !== 'EOF') { p++; sync(); }
         }
       }
       p++; delete node.tok;
@@ -197,7 +198,7 @@ item        → ID | 'libre' NUMERO`;
       try { const d = decl(TOP, null); if (d) (d.type === 'Plan' ? ast.planes : ast.cuerpo).push(d); } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         const b = p; sync();
-        if (p === b && peek().type !== 'EOF') p++; // garantiza avance
+        if (p === b && peek().type !== 'EOF') { p++; sync(); } // garantiza avance y salta la declaración no permitida
       }
     }
     return { ast, errors };
