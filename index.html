@@ -221,6 +221,27 @@ h3 { font: 700 15px var(--display); margin: 20px 0 8px; }
 .tbl-wrap.alto { max-height: 520px; overflow: auto; }
 .tbl-wrap.alto thead th { position: sticky; top: 0; z-index: 2; }
 
+
+/* Autómatas */
+.aut-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 6px 0 10px; }
+.aut-bar label { color: var(--muted); font-size: 12px; }
+.aut-svg { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: auto; max-height: 560px; }
+.aut-svg svg { display: block; }
+.aut-svg .st circle { fill: var(--surface); stroke: var(--ink); stroke-width: 1.4; }
+.aut-svg .st.acc circle.in { stroke: var(--ok); }
+.aut-svg .st.ini circle { fill: var(--accent-soft); }
+.aut-svg .st.hi circle { fill: var(--accent); } .aut-svg .st.hi text.n { fill: var(--on-accent); }
+.aut-svg text { font: 11px var(--mono); fill: var(--ink); }
+.aut-svg text.tk { fill: var(--ok); font-size: 10px; font-weight: 600; }
+.aut-svg text.lb { fill: var(--muted); font-size: 10px; }
+.aut-svg path.e { fill: none; stroke: var(--edge); stroke-width: 1.3; }
+.aut-svg path.e.eps { stroke-dasharray: 4 3; }
+.aut-svg path.e.hi { stroke: var(--accent); stroke-width: 2.2; }
+.sim { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.sim input { font: 13px var(--mono); padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); min-width: 260px; }
+.sim-out { font-size: 13px; margin-bottom: 8px; }
+.sim-out b { color: var(--ok); } .sim-out .no { color: var(--err); font-weight: 600; }
+
 /* Código */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .seg button { background: none; border: 0; padding: 6px 12px; cursor: pointer; color: var(--muted); }
@@ -280,6 +301,7 @@ h3 { font: 700 15px var(--display); margin: 20px 0 8px; }
 
 <script src="malla.js"></script>
 <script src="gramatica.js"></script>
+<script src="automatas.js"></script>
 <script src="ejemplos.js"></script>
 <script src="ui.js"></script>
 </body>

@@ -465,14 +465,14 @@ item        → ID | 'libre' NUMERO`;
     return out.join('\n');
   }
 
-  function compile(src) {
-    const lx = lex(src), ps = parse(lx.tokens), sem = analyze(ps.ast);
+  function compile(src, opciones) { // opciones.lex permite usar otro analizador léxico (el generado por autómatas)
+    const lx = (opciones && opciones.lex ? opciones.lex : lex)(src), ps = parse(lx.tokens), sem = analyze(ps.ast);
     const planes = ps.ast.planes.map((P, i) => verifyPlan(sem, P, i));
     const diags = [...lx.errors, ...ps.errors, ...sem.diags, ...planes.flatMap((p) => p.diags)].sort((a, b) => a.line - b.line || a.col - b.col);
     const errores = diags.filter((d) => d.sev === 'error' && d.fase !== 'plan').length; // los errores de un plan escrito a mano no bloquean el pénsum
     return { tokens: lx.tokens, ast: ps.ast, sem, planes, diags, errores, ok: errores === 0 && sem.ids.length > 0 && !!sem.metrics };
   }
 
-  const api = { lex, parse, analyze, plan, verifyPlan, lowerBound, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
+  const api = { KEYWORDS, sinTildes, lex, parse, analyze, plan, verifyPlan, lowerBound, toMermaid, toJSON, toText, compile, info, textoRequisitos, GRAMATICA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Malla = api;
 })(typeof window !== 'undefined' ? window : globalThis);
